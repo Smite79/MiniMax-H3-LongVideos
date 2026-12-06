@@ -1,157 +1,200 @@
----
-tags:
-  - comfyui
-  - comfyui-nodes
-  - minimax
-  - minimax-h3
-  - video
-  - text-to-video
-  - audio
-  - not-for-all-audiences
-license: gpl-3.0
----
+# H3 Long Videos
 
-**This node is a constant work in progress! If you are noticing bugs or features that do
-not work, please ensure that you are pulling the most recent version and updating your
-workflows.**
+> [!IMPORTANT]
+> **This node is a constant work in progress! Please check for updates regularly.**
+> I have tried to combat babble to the best of my ability. 10Eros/Sulphur3 models are bad for this, so you accept the
+> risk for using those models with this node.
 
-**Please note that RealRebelAI has been blacklisted from this project. If you want further
-updates for the node, please continue to use my updates as the node is being continously
-worked on. Don't support those who steal other people's work for their own credit.**
+A ComfyUI custom node that makes **long MiniMax H3 videos with sound** from a written story.
 
-# H3-LongVideos
-
-Long MiniMax-H3 video with synchronised audio from a single prompt, in ComfyUI.
+You write the story as paragraphs. Each paragraph becomes one shot. Each shot starts on the last frame of the shot
+before it, so the whole thing plays as one continuous video with matching audio.
 
 ## What it does
 
-H3 renders at most about 15 seconds at a time. H3-LongVideos takes a whole scene written as beats, renders it shot by shot
-and joins the shots into one video with one soundtrack. People, clothes, poses and objects stay the same from shot to shot,
-and every spoken line is lip-synced to whoever says it.
+- **One shot per paragraph.** Each shot is only as long as its paragraph needs, up to a limit you set. Shots with
+  dialogue are sized to the spoken lines, so H3 has no spare time to fill with extra talking.
+- **Keeps people looking the same.** Give each character a reference picture, and the node shows it to H3 in every
+  shot. It also keeps track of who is on screen and what they are wearing as the story goes on.
+- **Keeps descriptions out of the dialogue.** Spoken lines go to H3 in its own dialogue format, so the scene, the
+  character descriptions and the actions read as description, not as words to say.
+- **Logos on clothing.** A picture can be a logo on a garment. It shows only while that garment is being worn.
+- **Checks the dialogue with Whisper.** After each shot, Whisper listens to the take:
+  - If a line is missing or wrong, the shot is made again.
+  - If someone says words that aren't in the script, only those moments are redone, picture and sound together. The
+    rest of the shot keeps its own sound.
+  - Words read out from the prompt, the anchor or the character memory are always redone, even in shots with a radio
+    or a crowd, where the rest of the voice check is off.
+- **Cleans up shot endings.** H3 sometimes flashes the reference picture at the end of a shot. The node finds this and
+  redoes or trims those frames.
+- **Stops colour drift.** Each shot's colour and contrast are kept in line with shot 1, so the picture doesn't burn in
+  or get harsher over a long video.
+- **Reports what happened.** The `info` output lists every shot, every retry and every fix the node made.
 
-## How it works
+## How to wire it
 
-1. **Plan.** Each paragraph of the prompt is a beat, and each beat becomes a shot as long as it takes in real life (at least
-   5.2 seconds). A beat that needs more than `shot_seconds` runs on into the next shot.
-2. **Write.** Each shot's text is the scene, the characters and the beat, plus notes that carry over what changed in the
-   shots before.
-3. **Render.** Each shot starts on the last frame of the shot before. Reference pictures go into every shot their person is in.
-4. **Sound.** Each spoken line is lip-synced to its speaker. Shots or stretches with no spoken line get their sound from a
-   separate audio-only pass.
-5. **Join.** Each shot is matched to the one before in colour, contrast and sharpness, and the still background is carried
-   over, so nothing drifts. The shots come out as one video with one soundtrack.
+![How to wire H3 Long Videos](docs/wiring.png)
 
-## The prompt
+Everything in the picture is a ComfyUI core node, apart from the three H3 Long Videos nodes. Solid wires are needed.
+Dashed wires are optional.
 
-Characters go in `character_memory`, one per line. `<Picture 1>` … `<Picture 4>` beside a name gives that person the picture
-wired into `ref_image_1` … `ref_image_4`:
+| Input | Connect | Needed? |
+|---|---|---|
+| `model` | **Load Diffusion Model** with your H3 model. A **Load LoRA** (model only) can go in between. | Yes |
+| `clip` | **Load CLIP** with the H3 Qwen3-VL text encoder, `type` set to **minimax** | Yes |
+| `vae` | **Load VAE** with the H3 **video** VAE | Yes |
+| `audio_vae` | **Load VAE** with the H3 **audio** VAE | Yes |
+| `prompt` | **Text (Multiline)** containing the story | Yes |
+| `anchor` | **Text (Multiline)** describing the place: setting, light, look | No |
+| `character_memory` | **Text (Multiline)**, one person or item per line | No |
+| `picture_1` … `picture_6` | **Load Image**: one picture per character memory line | No |
+| `place_picture` | **Load Image**: a picture of the place | No |
+| `first_frame` | **Load Image**: the picture the first shot opens on | No |
+
+| Output | What it is | Usually goes to |
+|---|---|---|
+| `images` | All the frames of the finished video | **Create Video** → **Save Video** (or VHS **Video Combine**) |
+| `audio` | The finished soundtrack | Create Video `audio` |
+| `fps` | Frame rate (24) | Create Video `fps` |
+| `frames` | How many frames the video has | Anything that needs the count |
+| `info` | A report on every shot: lengths, retries, fixes, notes | **Preview as Text** |
+| `prompts` | The prompt H3 was given for each shot | **Preview as Text** |
+
+## Install
+
+1. Clone this repository into `ComfyUI/custom_nodes/`:
+
+   ```
+   cd ComfyUI/custom_nodes
+   git clone https://github.com/Smite79/MiniMax-H3-LongVideos
+   ```
+
+   Or download it as a ZIP and unzip it there. It is also on Hugging Face at
+   [Smite79/MiniMax-H3-Longvideos](https://huggingface.co/Smite79/MiniMax-H3-Longvideos).
+2. Install the requirements with ComfyUI's own Python. On the Windows portable build:
+
+   ```
+   python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\MiniMax-H3-LongVideos\requirements.txt
+   ```
+
+3. Restart ComfyUI. The nodes are listed under **H3 Long Videos**.
+
+You also need:
+
+- **A ComfyUI version with built-in MiniMax H3 support.**
+- **The H3 model files:**
+  - the diffusion model;
+  - the Qwen3-VL text encoder;
+  - the video VAE;
+  - the audio VAE.
+
+**Whisper downloads itself on the first run.** It's large-v3-turbo, about 1.6 GB, saved into
+`ComfyUI/models/H3-LongVideos/whisper-large-v3-turbo`. The files come from a fixed version and are checked against
+known checksums. If the download fails, the node still runs. It skips the Whisper check but still uses its
+pitch-based check for unwanted voices.
+
+## Writing the story
+
+### The prompt
+
+Put a blank line between paragraphs. Each paragraph is one shot.
 
 ```
-Sarah <Picture 1>: a woman in her twenties, long brown hair, white blouse, black skirt
-Dana: a woman in her thirties, short red hair, black blazer, blue shirt, grey trousers
+Mia walks into the kitchen and looks around. [6s]
+
+Mia smiles and says, "Good morning!"
+
+[close-up] Mia pours a cup of coffee.
+
+[new shot] Mia sits at the table by the window.
 ```
 
-The prompt is the scene, then one paragraph per beat. Anything in quotes is spoken:
+- **Dialogue goes in double quotes** after a speaking word: `Mia says, "Hello."`. Keep it to one or two short
+  lines per shot. Long speeches give H3 more room to babble.
+- **Words written on things** are drawn, not spoken. For example `her shirt says "Hello"` or `a sign reading
+  "Closed"` both count as printed text.
+- **Tags in square brackets** change the shot:
 
-```
-A dim office at night.
-
-Dana walks in and stops at Sarah's desk. "You're still here?" she asks.
-
-Sarah looks up and smiles. "I was waiting for you."
-
-Dana takes off her blazer and hangs it on the back of a chair.
-
-Dana walks out of the room.
-exit: Dana
-```
-
-- A first paragraph that names none of your characters and has no quotes is the scene, kept at the top of every shot. Text
-  in `anchor` is kept there too.
-- `cut` on its own line starts the next shot fresh instead of on the last frame. A paragraph right after it that names
-  none of your characters and has no quotes is a new scene, kept at the top of every shot from there on.
-- A `seconds: 12` line in a beat sets that shot's length.
-- A tag line under a beat says outright what happens, instead of leaving it to the node to read. Without one, the node reads
-  only plain, common wording, says in `info` what it read, and asks for a tag line whenever it cannot tell:
-
-| tag | |
+| Tag | What it does |
 |---|---|
-| `hold: Name, item` | the item goes on in this shot and stays on; "chained to …" or "held by Name" says where its end is |
-| `pose: Name, pose` | the pose ("kneeling on the bed") holds from this shot until another pose is set |
-| `release: Name, item` | the item comes off; `release: Name` takes everything off |
-| `remove: Name, garment` | the garment comes off |
-| `wear: Name, garment` | the garment goes on, or back into place |
-| `lift: Name, garment` | the garment is pulled out of the way and stays on |
-| `tear: Name, garment` | the garment is cut or torn off |
-| `mark: Name, mark` | writing or a mark goes on their skin and stays on |
-| `unmark: Name, mark` | the mark comes off; `unmark: Name` takes every mark off |
-| `exit: Name` | the person leaves and is out of the shots after |
+| `[6s]` | Length of this shot in seconds (up to `longest_shot`) |
+| `[new shot]` or `[cut]` | Start fresh instead of continuing from the last frame |
+| `[front]` `[side]` `[from behind]` | Camera angle |
+| `[close-up]` `[wide]` | Camera distance |
+| `[inset: text]` | A small picture in the corner. A corner can be named, e.g. `[inset bottom-left: a phone screen]` |
 
-A `hold:`, `mark:` or `pose:` line in `character_memory` applies from the first shot.
+### Character memory
 
-## How to wire it up
-
-Copy this folder into `ComfyUI/custom_nodes/` and restart the ComfyUI server. It needs ComfyUI with native MiniMax-H3
-support. Coming from an earlier version, right-click the node → **Fix node (recreate)** and set your values again.
+One line per person, as `Name: description`. Objects that matter to the story, like a hat or a bag, can go here too.
+Write those in lowercase.
 
 ```
-UNETLoader ──────── model ─────┐
-CLIPLoader ──────── clip ──────┤
-VAELoader (video) ─ vae ───────┼─> H3-LongVideos ─┬─ images ─┬─> Create Video ─> Save Video
-VAELoader (audio) ─ audio_vae ─┤                  ├─ audio ──┘
-text node ───────── prompt ────┘                  └─ info, script ─> Preview as Text
+Mia: a woman, 30, short brown hair, green sweater, jeans
+Jon: a man, 32, beard, grey hoodie
+red umbrella: a large red umbrella with a wooden handle
 ```
 
-| input | |
-|---|---|
-| `model` | a MiniMax-H3 model; a [hybrid fl2va/ref2va merge](https://huggingface.co/smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models) works best |
-| `clip` | H3's text encoder, loaded with type `minimax` |
-| `vae` | the full H3 video VAE; a decoder-only VAE cannot start a shot on the last frame |
-| `audio_vae` | the H3 audio VAE, a separate file (the converted one) |
-| `prompt` | a multiline text node |
-| `first_frame` | optional: a picture for the first shot to start on |
-| `ref_image_1` … `ref_image_4` | optional: pictures of your characters (see *The prompt*) |
-| `sigmas` | optional: your own schedule |
+`picture_1` goes with line 1, `picture_2` with line 2, and so on. To pair them some other way, add a tag to the line,
+such as `Jon: a man, 32, beard <picture 3>`. Once any line has a tag, tag every line that has a picture, because
+lines without a tag then get no picture.
 
-- **PDD Acc:** run the model through `MiniMaxH3PDDAccApply`, then wire its `MODEL` output into `model` and its `sigmas`
-  output into `sigmas`.
-- **Speed LoRAs, Hyperflow and FastH3** need no wiring: the node finds them and samples them the way they were trained.
-  Wired `sigmas` override that.
-- **HyperFlow H3 Flash** (the INT8 convrot checkpoint) loads with ComfyUI's own Load Diffusion Model, with no extra node
-  packs, and runs on its own 4-, 6- or 8-step grid, whichever is nearest `steps`.
-- **Fewer than 6 steps:** the sound passes run on a finer schedule so spoken words stay clear. With `foley_resolution` off,
-  they don't.
-- **Reference pictures** are cropped to face and hair when `comfyui_controlnet_aux` is installed with its DWPose files
-  (`yolox_l.torchscript.pt` and `dw-ll_ucoco_384_bs5.torchscript.pt`). Without them, the pictures go in whole.
+### Logos on clothing
 
-| widget | |
-|---|---|
-| `resolution`, `megapixels` | aspect ratio and size; 1.0 is the ratio's own H3 size (16:9 is 1344×768); above 1.0 the frames are rendered at 1.0 and scaled up |
-| `shot_seconds` | the longest a shot may be, up to 15 seconds |
-| `shot_length` | *from the beat*: each shot as long as its beat takes; *fixed*: every shot is `shot_seconds` |
-| `steps`, `sampler_name`, `scheduler`, `seed` | as in KSampler; one seed for the whole video |
-| `shift_video`, `shift_audio` | H3's sigma shift, 12 and 3 by default |
-| `silence_wordless` | render shots with no spoken line silent, then make their sound |
-| `foley_resolution` | the picture size the sound pass works from; *off* leaves those shots silent |
-| `plan_only` | write every shot's text to `script` and `info` without rendering |
-| `anchor` | text kept at the top of every shot; with it, every paragraph is a shot |
-| `character_memory` | the characters, their pictures and what they have on from the start |
+A picture can be a logo printed on a garment. Put the tag next to the word "logo" on that garment:
 
-| output | |
-|---|---|
-| `images`, `audio` | the whole video and its soundtrack |
-| `info` | every shot's cast, what goes on or comes off, warnings and timings |
-| `script` | the exact text each shot was given |
-| `frames_per_shot`, `total_frames`, `shots`, `video_seconds` | counts |
+```
+Mia: a woman, 30, short brown hair <picture 1>, white t-shirt with the logo <picture 2> on the front, jeans
+Jon: a man, 32, beard <picture 3>, grey hoodie with a <picture 4> logo on the back
+```
 
-While a video renders, the node shows the plan and the shot it is on, live.
+Or give the logo a line of its own. It goes on whoever's outfit mentions a logo, or on the person the line names:
 
-Two helper nodes come with it: **H3 Shot Length** gives a shot length as seconds and as a valid H3 frame count, and
-**H3 Overlay** puts a watermark and an intro title on the finished frames. The overlay works through the video from a temp
-file on disk, so the temp folder needs room for one more copy of it.
+```
+Mia: a woman, 30, short brown hair, white t-shirt with the logo on the front, jeans
+logo: <picture 2>
+```
 
-## Disclaimer
+- Words like emblem, badge, patch, print and design work too, as does `red cap with <picture 2> printed on it`.
+- The logo picture is shown to H3 in every shot where that garment is being worn, and dropped once it comes off.
+- Say where it sits ("on the front", "on the back", "on the left sleeve"). Without that, it goes on the front.
+- Use a clean picture of just the logo, ideally on a plain background.
 
-The owner of this repo will not be responsible for any copyright strikes incurred
-because of use. You are responsible for your works. Use this node responsibly and
-ethically.
+### Anchor
+
+One or two sentences describing the place, for example `A bright kitchen, soft morning light from the window.` It is
+added to every shot so the video stays in one place.
+
+## Settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| `megapixels` | 1.03 | Picture size. 1.03 is H3's own size (1344×768 at 16:9). |
+| `aspect_ratio` | 16:9 | Choose `first frame` to use the shape of the connected first frame. |
+| `longest_shot` | 8.0 | The longest a shot may run, in seconds. Shorter is safer against babble. |
+| `seed` | 0 | Retries and patches use their own seeds worked out from this one. |
+| `steps`, `cfg`, `sampler_name`, `scheduler` | 8, 1.0, euler, simple | Passed to the sampler as usual. |
+
+## The other two nodes
+
+- **H3 Shot Length:** turns seconds into a length H3 can make (17k + 5 frames at 24 fps). It outputs both the
+  seconds and the frame count.
+- **H3 Overlay:** draws white text with a black outline over the frames:
+  - a title that fades in and out at the times you set;
+  - and/or a watermark.
+
+  Put it between `images` and Create Video.
+
+## Tips
+
+- **Babble.** Keep dialogue short and give each line its own shot. Lower `longest_shot` if extra words keep
+  appearing.
+- **Burn-in or harsh contrast.** If `info` says shot 1 already looks overdone, lower the LoRA strength or `cfg`.
+  Later shots are matched to shot 1, so shot 1 sets the look.
+- **Faces drifting.** Connect a clear, front-facing picture for each character. The node shows them to H3 in every
+  shot.
+- **Read `info`.** It says what the node changed and why. Shots that still had problems after all their retries are
+  listed there too.
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).

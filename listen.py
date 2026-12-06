@@ -1,0 +1,1062 @@
+import copy
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+import torch
+import torch.nn.functional as F
+
+from . import story
+
+MISSING = "You are missing files to run this node, let me get them for you."
+AGENT = "H3-LongVideos-model-fetch"
+MARK = ".h3-verified.json"
+LARGE = 64 * 1024 * 1024
+PIECE = 32 * 1024 * 1024
+WORKERS = 8
+TRIES = 6
+PAUSE = 1.0
+READ = 1024 * 1024
+RATE = 16000
+GPU_ROOM = 2.5 * 1024 ** 3
+SPOKE_LOGPROB = -1.2
+VOICE_LOGPROB = -0.35
+MATCH_SHARE = 0.7
+RETRIES = 2
+SEED_STEP = 100
+LATIN_END = 0x024F
+CRY_CHARACTERS = set("啊阿哦噢喔嗯呜嗚唔哈呃嘿呀哎哼嘶呼嘤哇咿咦嗷喘噫呐吖嗬哟あぁいぃうぅえぇおぉんっーアァイィウゥエェオォンッはひふへほハヒフヘホ")
+ANNOTATION = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪+")
+SPEECH_NOTE = re.compile(r"speak|speech|talk|mumbl|murmur|mutter|chatter|babbl|gibberish|foreign|language|inaudible|"
+                         r"indistinct|unintelligible|incoherent|vocaliz|conversation|voices", re.I)
+FRAME = 640
+HOP = 160
+F0_LOW = 70.0
+F0_HIGH = 400.0
+YIN_LIMIT = 0.2
+MAN_TOP = 155.0
+WOMAN_BOTTOM = 175.0
+QUIET_SHARE = 0.08
+QUIET_FLOOR = 0.004
+SHORTEST_RUN = 5
+TONE_SHARE = 0.4
+TONE_SPREAD = 0.022
+TONE_SECONDS = 1.0
+JUMP = 1.3
+RELATIVE_LOW = 0.65
+RELATIVE_HIGH = 1.55
+MAN_STRICT = 135.0
+WOMAN_STRICT = 185.0
+REFERENCE_FRAMES = 30
+QUIET_TRIGGER = 0.4
+EAGER_LIMIT = 0.55
+EAGER_SHORTEST = 8
+BAND_LOW = 60.0
+BAND_HIGH = 1000.0
+EAGER_SHARE = 0.03
+EAGER_TRIGGER = 0.2
+GUARD = 25
+LINE_GAP = 100
+NUMBERS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+           "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+           "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20"}
+WORD = r"[^\W_]+(?:['’][^\W_]+)?"
+CONTRACTIONS = {"im": "i am", "ive": "i have", "youre": "you are", "youve": "you have", "youll": "you will",
+                "youd": "you would", "hes": "he is", "shes": "she is", "its": "it is", "theyre": "they are",
+                "theyve": "they have", "theyll": "they will", "weve": "we have", "isnt": "is not", "arent": "are not",
+                "wasnt": "was not", "werent": "were not", "dont": "do not", "doesnt": "does not", "didnt": "did not",
+                "cant": "can not", "cannot": "can not", "wont": "will not", "wouldnt": "would not",
+                "couldnt": "could not", "shouldnt": "should not", "havent": "have not", "hasnt": "has not",
+                "thats": "that is", "whats": "what is", "wheres": "where is", "theres": "there is", "heres": "here is",
+                "lets": "let us", "gonna": "going to", "wanna": "want to", "gotta": "got to", "ok": "okay",
+                "yeah": "yes", "yep": "yes"}
+CRY_JOIN = 0.5
+ONSET_SLACK = 0.2
+WORD_LONGEST = 1.0
+TALK_AFTER = 0.3
+PACE_WORDS = 4
+FIRST_WORD = 0.8
+BEFORE_GAP = 0.1
+PATCH_PAD = 0.15
+PATCH_JOIN = 0.5
+SCRIPT_MARGIN = 0.05
+HEARD_SLACK = 0.2
+LOCK = threading.Lock()
+LOADED = {}
+
+
+@dataclass(frozen=True)
+class Bundle:
+    name: str
+    repo: str
+    revision: str
+    folder: str
+    files: tuple
+
+
+WHISPER = Bundle(
+    name="Whisper large-v3-turbo",
+    repo="openai/whisper-large-v3-turbo",
+    revision="41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+    folder="whisper-large-v3-turbo",
+    files=(
+        ("added_tokens.json", 34648, "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0"),
+        ("config.json", 1256, "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a"),
+        ("generation_config.json", 3772, "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c"),
+        ("merges.txt", 493869, "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6"),
+        ("normalizer.json", 52666, "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd"),
+        ("preprocessor_config.json", 340, "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"),
+        ("special_tokens_map.json", 2186, "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74"),
+        ("tokenizer.json", 2710337, "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"),
+        ("tokenizer_config.json", 282843, "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389"),
+        ("vocab.json", 1036558, "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387"),
+        ("model.safetensors", 1617824864, "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1"),
+    ),
+)
+
+
+def root():
+    import folder_paths
+    return os.path.join(folder_paths.models_dir, "H3-LongVideos")
+
+
+def where(bundle, base=None):
+    return os.path.join(base or root(), bundle.folder)
+
+
+def url(bundle, name):
+    return "https://huggingface.co/%s/resolve/%s/%s" % (bundle.repo, bundle.revision, name)
+
+
+def verified(folder):
+    try:
+        with open(os.path.join(folder, MARK), encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def missing(bundle, base=None):
+    folder = where(bundle, base)
+    marks = verified(folder)
+    out = []
+    for name, size, sha in bundle.files:
+        path = os.path.join(folder, name)
+        if marks.get(name) != sha or not os.path.isfile(path) or os.path.getsize(path) != size:
+            out.append((name, size, sha))
+    return out
+
+
+def mark(folder, name, sha):
+    with LOCK:
+        marks = verified(folder)
+        marks[name] = sha
+        temp = os.path.join(folder, MARK + ".tmp")
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(marks, handle, indent=1)
+        os.replace(temp, os.path.join(folder, MARK))
+
+
+def size_text(count):
+    return "%.1f GB" % (count / 1024 ** 3) if count >= 1024 ** 3 else "%.0f MB" % (count / 1024 ** 2)
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(READ * 8), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def http_get(address, headers=None, stream=False):
+    import requests
+    sent = {"User-Agent": AGENT}
+    sent.update(headers or {})
+    return requests.get(address, headers=sent, stream=stream, timeout=60, allow_redirects=True)
+
+
+def fetch_small(address, path, size, sha):
+    problem = None
+    for attempt in range(TRIES):
+        try:
+            reply = http_get(address)
+            if reply.status_code != 200:
+                raise IOError("the server answered %d" % reply.status_code)
+            data = reply.content
+            if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+                raise IOError("%s did not match its checksum" % os.path.basename(path))
+            temp = path + ".tmp"
+            with open(temp, "wb") as handle:
+                handle.write(data)
+            os.replace(temp, path)
+            return
+        except Exception as error:
+            problem = error
+            time.sleep(PAUSE * attempt)
+    raise IOError("could not get %s: %s" % (os.path.basename(path), problem))
+
+
+def fetch_large(address, path, size, sha, show):
+    parts = path + ".parts"
+    os.makedirs(parts, exist_ok=True)
+    count = math.ceil(size / PIECE)
+
+    def piece(i):
+        return os.path.join(parts, "%05d" % i)
+
+    def length(i):
+        return min(PIECE, size - i * PIECE)
+
+    todo = [i for i in range(count) if not (os.path.isfile(piece(i)) and os.path.getsize(piece(i)) == length(i))]
+    progress = {"done": size - sum(length(i) for i in todo), "shown": -1}
+    guard = threading.Lock()
+
+    def report(added):
+        with guard:
+            progress["done"] += added
+            percent = int(progress["done"] * 100 / size)
+            if percent != progress["shown"]:
+                progress["shown"] = percent
+                show("Downloading %s: %d%% of %s" % (os.path.basename(path), percent, size_text(size)))
+
+    def fetch(i):
+        start = i * PIECE
+        problem = None
+        for attempt in range(TRIES):
+            try:
+                reply = http_get(address, {"Range": "bytes=%d-%d" % (start, start + length(i) - 1)}, stream=True)
+                if reply.status_code != 206:
+                    raise IOError("the server did not send a range (%d)" % reply.status_code)
+                temp = piece(i) + ".tmp"
+                with open(temp, "wb") as handle:
+                    for block in reply.iter_content(READ):
+                        handle.write(block)
+                if os.path.getsize(temp) != length(i):
+                    raise IOError("piece %d came back short" % i)
+                os.replace(temp, piece(i))
+                report(length(i))
+                return
+            except Exception as error:
+                problem = error
+                time.sleep(PAUSE * attempt)
+        raise IOError("piece %d failed: %s" % (i, problem))
+
+    report(0)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        list(pool.map(fetch, todo))
+    temp = path + ".tmp"
+    digest = hashlib.sha256()
+    with open(temp, "wb") as out:
+        for i in range(count):
+            with open(piece(i), "rb") as handle:
+                for block in iter(lambda: handle.read(READ * 8), b""):
+                    digest.update(block)
+                    out.write(block)
+    if digest.hexdigest() != sha:
+        os.remove(temp)
+        shutil.rmtree(parts, ignore_errors=True)
+        raise IOError("%s did not match its checksum, so it was thrown away" % os.path.basename(path))
+    os.replace(temp, path)
+    shutil.rmtree(parts, ignore_errors=True)
+
+
+def ensure(bundle, base=None, say=None, show=None):
+    say = say or (lambda text, severity="info", life=8000: None)
+    show = show or (lambda text: None)
+    need = missing(bundle, base)
+    if not need:
+        return []
+    folder = where(bundle, base)
+    os.makedirs(folder, exist_ok=True)
+    say(MISSING, "info", 10000)
+    show(MISSING)
+    for name, size, sha in need:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.path.getsize(path) == size and sha256_of(path) == sha:
+            mark(folder, name, sha)
+            continue
+        if size >= LARGE:
+            fetch_large(url(bundle, name), path, size, sha, show)
+        else:
+            fetch_small(url(bundle, name), path, size, sha)
+        mark(folder, name, sha)
+    say("%s is installed." % bundle.name, "success", 6000)
+    return [bundle.name]
+
+
+@dataclass
+class Heard:
+    text: str
+    language: str = ""
+    words: list = field(default_factory=list)
+    times: list = field(default_factory=list)
+
+
+@dataclass
+class Verdict:
+    """passed: the lines were heard as written and nothing else was said. lines_ok: the lines were heard (a shot is
+    only made again from scratch when they were not). extra: unscripted words as (word, start, end) in seconds.
+    scripted: (start, end) of the words that belong to the lines, which are never touched."""
+    passed: bool
+    score: float
+    reason: str
+    lines_ok: bool = True
+    extra: list = field(default_factory=list)
+    scripted: list = field(default_factory=list)
+    marks: list = field(default_factory=list)
+
+
+@dataclass
+class Voices:
+    """Who may make voice sounds in a shot, by sex ('he', 'she', 'they'), who must stay silent, and about how many
+    seconds the written lines take (that stretch, from the first word, is never cut)."""
+    allowed: tuple = ()
+    silent: tuple = ()
+    unknown: bool = False
+    talk: float = 0.0
+    reason: str = ""
+    cast: tuple = ()
+    others: bool = False
+
+    def bands(self):
+        """Voices to listen for: every sex nobody in the shot is allowed to voice, whether or not the paragraph names
+        the person (someone carried over from the last shot can still babble)."""
+        if self.unknown or "they" in self.allowed:
+            return []
+        return [g for g in ("he", "she") if g not in self.allowed]
+
+    def eager(self):
+        """Nobody may make a sound: listen harder, since any voice at all is wrong."""
+        return not self.unknown and not self.allowed
+
+
+@dataclass
+class Take:
+    number: int
+    video: object
+    wave: object
+    rate: int
+    heard: object = None
+    verdict: object = None
+    audio: object = None
+
+
+@dataclass
+class Outcome:
+    chosen: Take
+    takes: list
+    checked: bool
+
+    def summary(self):
+        if not self.checked:
+            return "not checked (Whisper is not available)"
+        take = self.chosen
+        text = take.heard.text.strip() if take.heard else ""
+        heard = "\"%s\"" % story.short(text, 80) if text else "no words"
+        if take.verdict.passed:
+            return "passed on take %d of %d; heard %s" % (take.number, len(self.takes), heard)
+        if take.verdict.lines_ok:
+            return "lines right on take %d of %d, but %s; heard %s" % (take.number, len(self.takes),
+                                                                       take.verdict.reason, heard)
+        return ("no take passed in %d; kept take %d, the closest (%s); heard %s"
+                % (len(self.takes), take.number, take.verdict.reason, heard))
+
+
+def mono_16k(wave, rate):
+    mono = wave[0].float().mean(0) if wave.ndim == 3 else wave.float().reshape(-1)
+    if rate != RATE:
+        try:
+            import comfy.audio
+            mono = comfy.audio.resample(mono.unsqueeze(0), int(rate), RATE)[0]
+        except Exception:
+            size = max(1, int(mono.shape[-1] * RATE / rate))
+            mono = F.interpolate(mono.view(1, 1, -1), size=size, mode="linear", align_corners=False).view(-1)
+    return mono.cpu()
+
+
+class Ears:
+    def __init__(self, folder):
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+        self.processor = WhisperProcessor.from_pretrained(folder)
+        self.model = WhisperForConditionalGeneration.from_pretrained(folder, dtype=torch.float16).eval()
+        self.small = None
+        config = self.model.generation_config
+        self.end = config.eos_token_id
+        self.languages = {v: k.strip("<|>") for k, v in config.lang_to_id.items()}
+
+    def device(self):
+        try:
+            import comfy.model_management
+            device = comfy.model_management.get_torch_device()
+            if getattr(device, "type", "") != "cuda":
+                return None
+            room, _ = torch.cuda.mem_get_info(device)
+        except Exception:
+            return None
+        return device if room >= GPU_ROOM else None
+
+    def cpu_model(self):
+        if self.small is None:
+            model = copy.deepcopy(self.model).float()
+            try:
+                model = torch.ao.quantization.quantize_dynamic(model, {torch.nn.Linear}, dtype=torch.qint8)
+            except Exception:
+                pass
+            self.small = model.eval()
+        return self.small
+
+    def hear(self, wave, rate):
+        audio = mono_16k(wave, rate)
+        features = self.processor.feature_extractor(audio.numpy(), sampling_rate=RATE, return_tensors="pt").input_features
+        device = self.device()
+        if device is not None:
+            model = self.model.to(device)
+            features = features.to(device, torch.float16)
+        else:
+            model = self.cpu_model()
+            features = features.float()
+        try:
+            with torch.inference_mode():
+                try:
+                    out = model.generate(input_features=features, task="transcribe", return_dict_in_generate=True,
+                                         output_scores=True, return_token_timestamps=True)
+                except Exception:
+                    out = model.generate(input_features=features, task="transcribe", return_dict_in_generate=True,
+                                         output_scores=True)
+        finally:
+            if device is not None:
+                self.model.to("cpu")
+        pick = (lambda key: out.get(key)) if isinstance(out, dict) else (lambda key: getattr(out, key, None))
+        scores = pick("scores")
+        steps = len(scores)
+        sequence = pick("sequences")[0].tolist()
+        stamps = pick("token_timestamps")
+        stamps = stamps[0].float().tolist() if stamps is not None else []
+        offset = len(sequence) - steps
+        generated = sequence[-steps:] if steps else []
+        language = next((self.languages[t] for t in sequence[:4] if t in self.languages), "")
+        tokenizer = self.processor.tokenizer
+        words = []
+        for step, token in enumerate(generated):
+            if token >= self.end:
+                continue
+            logprob = float(scores[step][0].float().log_softmax(-1)[token])
+            piece = tokenizer.decode([token])
+            at = offset + step
+            start = stamps[at] if at < len(stamps) else None
+            end = stamps[at + 1] if at + 1 < len(stamps) else start
+            if piece.startswith(" ") or not words:
+                words.append([piece.strip(), [logprob], start, end])
+            else:
+                words[-1][0] += piece
+                words[-1][1].append(logprob)
+                words[-1][3] = end
+        kept = [w for w in words if w[0].strip()]
+        if len(kept) > 1 and kept[0][2] is not None and kept[1][2] is not None and kept[0][2] <= 0.02 \
+                and kept[1][2] > FIRST_WORD:
+            kept[0][2] = kept[1][2] - FIRST_WORD
+        text = tokenizer.decode([t for t in generated if t < self.end]).strip()
+        times = [(w[2], w[3]) for w in kept] if stamps else []
+        return Heard(text=text, language=language, words=[(w[0], sum(w[1]) / len(w[1])) for w in kept], times=times)
+
+    def rest(self):
+        self.model.to("cpu")
+
+
+def ears(folder):
+    if folder not in LOADED:
+        LOADED[folder] = Ears(folder)
+    return LOADED[folder]
+
+
+def plain(text):
+    return ANNOTATION.sub(" ", text or "")
+
+
+def foreign(text):
+    return sum(1 for c in text if c.isalpha() and ord(c) > LATIN_END and c not in CRY_CHARACTERS) >= 2
+
+
+def normal(word):
+    word = word.lower().replace("'", "").replace("’", "")
+    return NUMBERS.get(word, word)
+
+
+def normal_words(word):
+    """One written word as the plain words it stands for ("I'm" -> i, am), the same way for the script and for what
+    Whisper heard, so the two line up however either of them spells it."""
+    word = normal(word)
+    return CONTRACTIONS.get(word, word).split()
+
+
+def words_of(text):
+    return [n for w in re.findall(WORD, plain(text)) for n in normal_words(w)]
+
+
+def is_cry(word):
+    if all(c in CRY_CHARACTERS for c in word):
+        return True
+    if len(word) == 1 and word.isalpha() and word.isascii() and word != "i":
+        return True
+    return bool(story.CRY.match(word))
+
+
+def heard_words(heard):
+    """What Whisper heard as (word, logprob, start, end), notes in brackets left out; and the notes that say a voice
+    was there ('(mumbling)') as (note, start, end). Times are None when Whisper gave none."""
+    out, notes = [], []
+    if not heard.words:
+        return [(w, 0.0, None, None) for w in words_of(heard.text)], [
+            (m.group(0), None, None) for m in ANNOTATION.finditer(heard.text or "") if SPEECH_NOTE.search(m.group(0))]
+    inside = None
+    for i, (chunk, logprob) in enumerate(heard.words):
+        start, end = heard.times[i] if i < len(heard.times) else (None, None)
+        if inside is not None:
+            inside[0] += " " + chunk
+            inside[2] = end
+            if re.search(r"[\])*]", chunk):
+                if SPEECH_NOTE.search(inside[0]):
+                    notes.append(tuple(inside))
+                inside = None
+            continue
+        for m in ANNOTATION.finditer(chunk):
+            if SPEECH_NOTE.search(m.group(0)):
+                notes.append((m.group(0), start, end))
+        rest = plain(chunk)
+        opened = re.search(r"[\[(*]", rest)
+        if opened:
+            inside = [rest[opened.start():], start, end]
+            rest = rest[:opened.start()]
+        out += [(w, logprob, start, end) for w in words_of(rest)]
+    return out, notes
+
+
+def close(a, b):
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1 or a[0] != b[0]:
+        return False
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        row = [i]
+        for j, cb in enumerate(b, 1):
+            row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (ca != cb)))
+        previous = row
+    return previous[-1] <= 1
+
+
+def align(lines, said):
+    """Line the heard words up with the script (fewest changes). Returns how many words of each line were heard, and
+    a label per heard word: ('match', line), ('sub', line) for a script word heard differently, or ('extra', None)."""
+    flat = [(i, w) for i, line in enumerate(lines) for w in line]
+    words = [s[0] for s in said]
+    n, m = len(flat), len(words)
+    cost = [[0] * (m + 1) for _ in range(n + 1)]
+    for a in range(n + 1):
+        cost[a][m] = n - a
+    for b in range(m + 1):
+        cost[n][b] = m - b
+    for a in range(n - 1, -1, -1):
+        for b in range(m - 1, -1, -1):
+            cost[a][b] = min(cost[a + 1][b + 1] + (0 if close(flat[a][1], words[b]) else 1), cost[a + 1][b] + 1,
+                             cost[a][b + 1] + 1)
+    matched, labels = [0] * len(lines), [("extra", None)] * m
+    a = b = 0
+    while a < n and b < m:
+        same = close(flat[a][1], words[b])
+        if same and cost[a][b] == cost[a + 1][b + 1]:
+            labels[b] = ("match", flat[a][0])
+            matched[flat[a][0]] += 1
+            a, b = a + 1, b + 1
+        elif not same and cost[a][b] == cost[a + 1][b + 1] + 1:
+            labels[b] = ("sub", flat[a][0])
+            a, b = a + 1, b + 1
+        elif cost[a][b] == cost[a][b + 1] + 1:
+            b += 1
+        else:
+            a += 1
+    return matched, labels
+
+
+def confident(heard):
+    if not heard.words:
+        return plain(heard.text)
+    return " ".join(w for w, logprob in heard.words if logprob > SPOKE_LOGPROB)
+
+
+def at(seconds):
+    return "" if seconds is None else " (%.1f s)" % seconds
+
+
+def judge(heard, lines):
+    """Were the lines heard as written, and was anything else said? Every word outside the lines counts, whoever says
+    it ('Oh fuck' from someone with no lines, or added by the speaker before or after her line). Words heard inside a
+    line that differ from the script are taken as Whisper mishearing, not as extra speech."""
+    said, notes = heard_words(heard)
+    cries = [s for s in said if is_cry(s[0])]
+    said = [s for s in said if not is_cry(s[0])]
+    expected = [e for e in ([w for w in words_of(line) if not is_cry(w)] for line in lines) if e]
+    extra = [(note, start, end) for note, start, end in notes]
+    verdict = judge_words(said, expected, extra, lines)
+    if verdict.extra:
+        verdict.extra = with_cries(verdict.extra, cries, verdict.scripted)
+        if verdict.lines_ok:
+            head = "words where nobody speaks" if not expected else "%d unscripted word(s)" % len(verdict.extra)
+            verdict.reason = "%s: %s" % (head, ", ".join(w + at(s) for w, s, _ in verdict.extra[:8]))
+    flagged = {(w, s) for w, s, _ in verdict.extra}
+    marks = [(s, e, "extra") for w, s, e in verdict.extra if s is not None]
+    for w, _, s, e in said + cries:
+        if s is not None and (w, s) not in flagged:
+            marks.append((s, e, "line" if any(a <= s < b for a, b in verdict.scripted) else "other"))
+    verdict.marks = sorted(marks, key=lambda m: m[0])
+    return verdict
+
+
+def with_cries(extra, cries, scripted):
+    """A cry right next to an unscripted word is part of the same outburst ('Oh' in 'Oh fuck'), so it goes too."""
+    out = list(extra)
+    for word, _, start, end in cries:
+        if start is None or any(a <= start and end <= b for a, b in scripted):
+            continue
+        if any(s is not None and start - CRY_JOIN <= (e or s) and s <= (end or start) + CRY_JOIN for _, s, e in extra):
+            out.append((word, start, end))
+    return sorted(out, key=lambda x: (x[1] is None, x[1] or 0.0))
+
+
+def repeated(said, labels):
+    """Which unscripted words repeat what was just said ('so tired tired today', 'go home, go home'): a word next to
+    the same word, or a run of unscripted words matching the words right before or right after it."""
+    words = [s[0] for s in said]
+    out = [False] * len(words)
+    i = 0
+    while i < len(words):
+        if labels[i][0] != "extra":
+            i += 1
+            continue
+        j = i
+        while j < len(words) and labels[j][0] == "extra":
+            j += 1
+        run = words[i:j]
+        k = len(run)
+        if words[max(0, i - k):i] == run or words[j:j + k] == run:
+            out[i:j] = [True] * k
+        for n in range(i, j):
+            if (n > 0 and words[n - 1] == words[n]) or (n + 1 < len(words) and words[n + 1] == words[n]):
+                out[n] = True
+        i = j
+    return out
+
+
+def judge_words(said, expected, extra, lines):
+    if expected:
+        matched, labels = align(expected, said)
+        shares = [m / len(e) for m, e in zip(matched, expected)]
+        total = sum(len(e) for e in expected)
+        lines_ok = all(s >= MATCH_SHARE for s in shares)
+        spans = {}
+        for (w, logprob, start, end), (kind, line) in zip(said, labels):
+            if kind != "extra" and start is not None:
+                a, b = spans.get(line, (start, end))
+                spans[line] = (min(a, start), max(b, end))
+        scripted = sorted(spans.values())
+        again = repeated(said, labels)
+        stutter = []
+        for (w, logprob, start, end), (kind, _), twice in zip(said, labels, again):
+            if kind != "extra" or logprob <= SPOKE_LOGPROB:
+                continue
+            inside = start is not None and any(a <= start and end <= b for a, b in scripted)
+            if inside and twice:
+                stutter.append(w)
+            elif not inside:
+                extra.append((w, start, end))
+        score = sum(shares) / len(shares) - (len(extra) + len(stutter)) / max(1, total)
+        if not lines_ok:
+            return Verdict(False, score, "only %d%% of a line was heard" % int(min(shares) * 100), False, extra,
+                           scripted)
+        if stutter:
+            return Verdict(False, score, "words said twice inside a line: %s" % " ".join(stutter[:8]), False, extra,
+                           scripted)
+        if extra:
+            return Verdict(False, score, "%d unscripted word(s): %s" % (
+                len(extra), ", ".join(w + at(s) for w, s, _ in extra[:8])), True, extra, scripted)
+        return Verdict(True, score, "the lines were heard as written", True, [], scripted)
+    if any(logprob > VOICE_LOGPROB for _, logprob, _, _ in said):
+        bad = [(w, s, e) for w, _, s, e in said]
+    else:
+        bad = [(w, s, e) for w, logprob, s, e in said if logprob > SPOKE_LOGPROB]
+    extra += bad
+    if extra:
+        return Verdict(False, -float(len(extra)), "words where nobody speaks: %s" % ", ".join(
+            w + at(s) for w, s, _ in extra[:8]), True, extra, [])
+    return Verdict(True, 0.0, "no words where nobody speaks", True, [], [])
+
+
+def voice_band(mono):
+    """Keep the range voices live in (about 60-1000 Hz), dropping the hiss and rumble that hide a quiet voice."""
+    mono = mono.float()
+    spec = torch.fft.rfft(mono)
+    freqs = torch.fft.rfftfreq(mono.shape[0], 1 / RATE).clamp_min(1.0)
+    gain = 1 / (1 + (BAND_LOW / freqs) ** 4) / (1 + (freqs / BAND_HIGH) ** 4)
+    return torch.fft.irfft(spec * gain, n=mono.shape[0])
+
+
+def pitch_track(mono, limit=None, share=None):
+    """Pitch (Hz, 0 where there is no voice) every 10 ms, by the YIN method. A higher `limit` also takes weak,
+    breathy voicing such as mumbling; a lower `share` also takes quieter sounds."""
+    limit = YIN_LIMIT if limit is None else limit
+    share = QUIET_SHARE if share is None else share
+    mono = voice_band(mono)
+    tau_max = int(RATE / F0_LOW)
+    tau_min = int(RATE / F0_HIGH)
+    if mono.shape[0] < FRAME:
+        return torch.zeros(0)
+    frames = mono.float().unfold(0, FRAME, HOP)
+    frames = frames - frames.mean(1, keepdim=True)
+    count = frames.shape[0]
+    rms = frames.pow(2).mean(1).sqrt()
+    span = FRAME - tau_max
+    size = 1 << (FRAME + span).bit_length()
+    cross = torch.fft.irfft(torch.fft.rfft(frames, size) * torch.conj(torch.fft.rfft(frames[:, :span], size)),
+                            size)[:, :tau_max + 1]
+    sums = torch.cat([torch.zeros(count, 1), frames.pow(2).cumsum(1)], 1)
+    lags = torch.arange(tau_max + 1)
+    energy = sums[:, lags + span] - sums[:, lags]
+    diff = (energy[:, :1] + energy - 2 * cross).clamp_min(0)
+    diff[:, 0] = 0
+    norm = torch.ones_like(diff)
+    norm[:, 1:] = diff[:, 1:] * lags[1:] / diff[:, 1:].cumsum(1).clamp_min(1e-12)
+    below = norm[:, tau_min:] < limit
+    found = below.any(1)
+    first = below.float().argmax(1) + tau_min
+    window = (lags[None] >= first[:, None]) & (lags[None] <= (first.float() * 1.25)[:, None])
+    lag = torch.where(window, norm, torch.full_like(norm, float("inf"))).argmin(1).clamp_min(1)
+    loud = rms >= max(QUIET_FLOOR, share * float(torch.quantile(rms, 0.95)))
+    voiced = found & loud & (norm.gather(1, lag[:, None])[:, 0] < limit)
+    return torch.where(voiced, RATE / lag.float(), torch.zeros(count))
+
+
+def steady_tone(pitches):
+    """Frames belonging to one steady tone (a hum, a motor), which is not a voice: the densest narrow pitch band,
+    when it holds a large share of the frames or a long stretch of time."""
+    none = torch.zeros_like(pitches, dtype=torch.bool)
+    if pitches.numel() < SHORTEST_RUN * 4:
+        return none
+    ordered = pitches.sort().values
+    low = torch.searchsorted(ordered, ordered * (1 - TONE_SPREAD))
+    high = torch.searchsorted(ordered, ordered * (1 + TONE_SPREAD), right=True)
+    counts = high - low
+    best = int(counts.argmax())
+    held = int(counts[best])
+    if held >= TONE_SHARE * pitches.numel() or held * HOP / RATE >= TONE_SECONDS:
+        return (pitches / ordered[best] - 1).abs() <= TONE_SPREAD
+    return none
+
+
+def band(track, sex):
+    if sex == "he":
+        return (track > 0) & (track < MAN_TOP)
+    return track > WOMAN_BOTTOM
+
+
+def runs(mask, shortest):
+    """Only the runs of True that last at least `shortest` frames."""
+    out = torch.zeros_like(mask)
+    start = None
+    for i, flag in enumerate(mask.tolist() + [False]):
+        if flag and start is None:
+            start = i
+        elif not flag and start is not None:
+            if i - start >= shortest:
+                out[start:i] = True
+            start = None
+    return out
+
+
+def dilate(mask, width):
+    if width <= 0 or not bool(mask.any()):
+        return mask.clone()
+    kernel = torch.ones(1, 1, 2 * width + 1)
+    return F.conv1d(mask.float().view(1, 1, -1), kernel, padding=width).view(-1) > 0
+
+
+def bridge(mask, gap):
+    out = mask.clone()
+    marks = torch.nonzero(mask).view(-1).tolist()
+    for a, b in zip(marks, marks[1:]):
+        if 1 < b - a <= gap:
+            out[a:b] = True
+    return out
+
+
+def voice_frames(track, sex):
+    """Frames of a man's ('he') or a woman's ('she') voice, leaving out steady tones and blips."""
+    keep = band(track, sex)
+    if bool(keep.any()):
+        keep = keep.clone()
+        picked = keep.clone()
+        keep[picked] = ~steady_tone(track[picked])
+    return runs(keep, SHORTEST_RUN)
+
+
+def voice_seconds(mono):
+    """Seconds of a man's voice and of a woman's voice in the audio, by pitch."""
+    track = pitch_track(mono)
+    return {sex: float(voice_frames(track, sex).sum()) * HOP / RATE for sex in ("he", "she")}
+
+
+def stretches(track):
+    """Runs of voiced frames, split where the pitch jumps (a change of speaker)."""
+    out, start = [], None
+    values = track.tolist()
+    for i, pitch in enumerate(values + [0.0]):
+        if start is None:
+            if pitch > 0:
+                start = i
+            continue
+        last = values[i - 1]
+        if pitch <= 0 or pitch / last > JUMP or last / pitch > JUMP:
+            out.append((start, i))
+            start = i if pitch > 0 else None
+    return out
+
+
+def unwanted_frames(track, voices, shortest=SHORTEST_RUN):
+    """Frames of voice from people who should stay silent, and the guard kept around voices that may speak.
+    Each stretch of voice is judged by its typical pitch against the voice that is allowed to speak, so a woman's
+    falling phrase ends are not taken for a man, nor a man's rising ones for a woman."""
+    none = torch.zeros(track.numel(), dtype=torch.bool)
+    bands = voices.bands() if voices is not None else []
+    if not bands or track.numel() == 0:
+        return none, none
+    voiced = track > 0
+    tone = none.clone()
+    if bool(voiced.any()):
+        tone[voiced] = steady_tone(track[voiced])
+    parts = []
+    for a, b in stretches(track):
+        pitches = track[a:b][~tone[a:b]]
+        if b - a >= shortest and pitches.numel() >= (b - a) / 2:
+            parts.append((a, b, float(pitches.median())))
+    unwanted, allowed = none.clone(), none.clone()
+    if len(bands) == 2:
+        for a, b, _ in parts:
+            unwanted[a:b] = True
+        return unwanted & ~tone, none
+    silent = bands[0]
+    if silent == "he":
+        clear = track[voiced & ~tone & (track > WOMAN_BOTTOM)]
+        cutoff = min(MAN_TOP, RELATIVE_LOW * float(clear.median())) if clear.numel() >= REFERENCE_FRAMES else MAN_STRICT
+        is_silent = lambda pitch: pitch < cutoff
+    else:
+        clear = track[voiced & ~tone & (track < MAN_TOP)]
+        cutoff = (max(WOMAN_BOTTOM, RELATIVE_HIGH * float(clear.median())) if clear.numel() >= REFERENCE_FRAMES
+                  else WOMAN_STRICT)
+        is_silent = lambda pitch: pitch > cutoff
+    for a, b, pitch in parts:
+        if is_silent(pitch):
+            unwanted[a:b] = True
+        else:
+            allowed[a:b] = True
+    span = bridge(allowed, LINE_GAP)
+    if voices.talk > 0 and bool(allowed.any()):
+        first = int(torch.nonzero(allowed)[0])
+        span[first:first + int(voices.talk * RATE / HOP)] = True
+    guard = dilate(span, GUARD)
+    return unwanted & ~tone & ~guard, guard
+
+
+def frame_spans(mask):
+    """Runs of True frames as (start, end) seconds."""
+    out, start = [], None
+    for i, on in enumerate(mask.tolist() + [False]):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            out.append((start * HOP / RATE, i * HOP / RATE + FRAME / RATE))
+            start = None
+    return out
+
+
+def tidy_spans(spans, keep, duration):
+    """Pad, join and clip the stretches to remake, and cut the protected ones (the scripted words) out of them."""
+    padded = sorted((max(0.0, a - PATCH_PAD), min(duration, b + PATCH_PAD)) for a, b in spans)
+    joined = []
+    for a, b in padded:
+        if joined and a - joined[-1][1] < PATCH_JOIN:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], b))
+        else:
+            joined.append((a, b))
+    for ka, kb in keep:
+        cut = []
+        for a, b in joined:
+            if kb <= a or ka >= b:
+                cut.append((a, b))
+                continue
+            if a < ka:
+                cut.append((a, ka))
+            if kb < b:
+                cut.append((kb, b))
+        joined = cut
+    return [(a, b) for a, b in joined if b - a >= 0.05]
+
+
+def unwanted_spans(wave, rate, voices, verdict=None, quiet_before=False, forced=()):
+    """Stretches of the sound, as (start, end) seconds, to make again because someone is heard who should not be:
+    voices found by pitch from people with no lines, unscripted words Whisper heard (only where a voice is really
+    there; Whisper's guesses over silence are left alone), and, with quiet_before, any voice at all before the first
+    line, the speaker's own included. `forced` are (words, start, end) runs always taken, voice found or not: the
+    video model reading its own prompt out. The scripted words are never inside a stretch. Returns the stretches and
+    what was found, for the report."""
+    mono = mono_16k(wave, rate)
+    duration = mono.shape[0] / RATE
+    found, why = [], []
+    loose = pitch_track(mono, EAGER_LIMIT, EAGER_SHARE)
+    voiced = loose > 0
+    if bool(voiced.any()):
+        voiced[voiced.clone()] = ~steady_tone(loose[voiced])
+    times = torch.arange(loose.numel()) * HOP / RATE
+    owned = voice_owners(loose * voiced, verdict.marks if verdict else [])
+    taken = [(a, b) for a, b, kind in owned if kind == "extra"]
+    keep = [(a, b) for a, b, kind in owned if kind == "line"] or list(verdict.scripted if verdict else [])
+    keep = [piece for a, b in keep for piece in cut_out((max(0.0, a - SCRIPT_MARGIN), b + SCRIPT_MARGIN), taken)]
+    protected = torch.zeros(loose.numel(), dtype=torch.bool)
+    for a, b in keep:
+        protected |= (times >= a) & (times < b)
+    found += taken
+    lines = [a for a, _, kind in owned if kind == "line"]
+    if quiet_before and lines:
+        first = min(lines)
+        early = [(a * HOP / RATE, b * HOP / RATE + FRAME / RATE) for a, b in stretches(loose * voiced)
+                 if b - a >= 3 and b * HOP / RATE + FRAME / RATE <= first - BEFORE_GAP]
+        if sum(b - a for a, b in early) >= TALK_AFTER:
+            found += early
+            why.append("talk before the first line (%.1f-%.1f s)" % (early[0][0], early[-1][1]))
+    if voices is not None and voices.bands():
+        eager = voices.eager()
+        track = loose if eager else pitch_track(mono)
+        unwanted, _ = unwanted_frames(track, voices, EAGER_SHORTEST if eager else SHORTEST_RUN)
+        unwanted &= ~protected
+        seconds = float(unwanted.sum()) * HOP / RATE
+        if seconds >= (EAGER_TRIGGER if eager else QUIET_TRIGGER):
+            pieces = frame_spans(unwanted)
+            found += pieces
+            names = " and ".join({"he": "a man's", "she": "a woman's"}[b] for b in voices.bands())
+            why.append("%s voice for %.1f s" % (names, seconds))
+    for words, start, end in forced:
+        found.append((start, end if end is not None else start + WORD_LONGEST))
+        why.append("prompt words \"%s\" at %.1f s" % (words, start))
+    for word, start, end in (verdict.extra if verdict else []):
+        if start is None or any(fa <= start <= (fb if fb is not None else fa + WORD_LONGEST) for _, fa, fb in forced):
+            continue
+        near = (times >= start - HEARD_SLACK) & (times < (end or start) + HEARD_SLACK) & ~protected
+        heard = torch.nonzero(voiced & near).view(-1)
+        if heard.numel() >= SHORTEST_RUN:
+            a, b = float(times[heard[0]]), float(times[heard[-1]]) + FRAME / RATE
+            mine = [(sa, sb) for sa, sb in taken if sb > start - HEARD_SLACK and sa < (end or start) + HEARD_SLACK]
+            if mine:
+                a = min(a, min(sa for sa, _ in mine))
+            found.append((a, b))
+            why.append("\"%s\" at %.1f s" % (word, a))
+    return tidy_spans(found, keep, duration), why
+
+
+def cut_out(span, holes):
+    pieces = [span]
+    for ha, hb in holes:
+        pieces = [p for a, b in pieces for p in ((a, min(b, ha)), (max(a, hb), b)) if p[1] - p[0] > 0]
+    return pieces
+
+
+def clean_track(wave, rate):
+    loose = pitch_track(mono_16k(wave, rate), EAGER_LIMIT, EAGER_SHARE)
+    voiced = loose > 0
+    if bool(voiced.any()):
+        voiced[voiced.clone()] = ~steady_tone(loose[voiced])
+    return loose * voiced
+
+
+def line_pace(wave, rate, verdict, gap=0.3):
+    """How fast the lines were actually spoken in a take, in words a second (from the first scripted word to the
+    last, less the pauses between lines), or None when there is too little to tell."""
+    if verdict is None or not verdict.lines_ok:
+        return None
+    words = sum(1 for _, _, kind in verdict.marks if kind == "line")
+    owned = [(a, b) for a, b, kind in voice_owners(clean_track(wave, rate), verdict.marks) if kind == "line"]
+    if words < PACE_WORDS or not owned:
+        return None
+    seconds = max(b for _, b in owned) - min(a for a, _ in owned) - gap * max(0, len(verdict.scripted) - 1)
+    return words / seconds if seconds > 0.5 else None
+
+
+def talk_after_lines(wave, rate, verdict, by_pitch=True):
+    """When H3 keeps talking after the last scripted word (filling the rest of the shot): (end of the last scripted
+    word, start of the talk after it) in seconds, else None. Talk is an unscripted word Whisper heard, or, with
+    by_pitch (nobody in the shot has a described sound like a moan), any voice at all."""
+    if verdict is None or not verdict.lines_ok or not any(kind == "line" for _, _, kind in verdict.marks):
+        return None
+    loose = pitch_track(mono_16k(wave, rate), EAGER_LIMIT, EAGER_SHARE)
+    voiced = loose > 0
+    if bool(voiced.any()):
+        voiced[voiced.clone()] = ~steady_tone(loose[voiced])
+    track = loose * voiced
+    owned = voice_owners(track, verdict.marks)
+    lines = [b for _, b, kind in owned if kind == "line"]
+    if lines:
+        end = max(lines)
+    else:
+        end = max(min(e if e is not None and e > s else s + WORD_LONGEST, s + WORD_LONGEST)
+                  for s, e, kind in verdict.marks if kind == "line")
+    later = [a for a, _, kind in owned if kind == "extra" and a >= end - SCRIPT_MARGIN]
+    if by_pitch:
+        rest = [(a * HOP / RATE, (b - a) * HOP / RATE) for a, b in stretches(track) if a * HOP / RATE > end]
+        if sum(length for _, length in rest) >= TALK_AFTER:
+            later.append(rest[0][0])
+    return (end, min(later)) if later else None
+
+
+def voice_owners(track, marks):
+    """Each stretch of voice with the word Whisper heard being said when it began, as (start, end, kind): Whisper
+    gives when each word starts (often a little late) but not when it ends, so the voice itself sets the edges."""
+    out = []
+    if not marks:
+        return out
+    for a, b in stretches(track):
+        if b - a < 3:
+            continue
+        start, end = a * HOP / RATE, b * HOP / RATE + FRAME / RATE
+        owner = None
+        for s, e, kind in marks:
+            if s > start + ONSET_SLACK:
+                break
+            last = min(e if e is not None and e > s else s + WORD_LONGEST, s + WORD_LONGEST)
+            if start < last:
+                owner = kind
+        if owner is not None:
+            out.append((start, end, owner))
+    return out
+
+
+def settle(first, hear, lines, again, retries=RETRIES):
+    takes = []
+    take = first
+    for step in range(retries + 1):
+        if step:
+            take = again(step + 1, step * SEED_STEP)
+        take.heard = hear(take.wave, take.rate)
+        take.verdict = judge(take.heard, lines)
+        takes.append(take)
+        if take.verdict.lines_ok:
+            return Outcome(take, takes, True)
+    return Outcome(max(takes, key=lambda t: t.verdict.score), takes, True)
+
+
+def unchecked(first):
+    return Outcome(first, [first], False)
