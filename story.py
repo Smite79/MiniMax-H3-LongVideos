@@ -12,7 +12,7 @@ HE = re.compile(r"\b(?:he|him|his|himself|man|men|boy|male|guy|gentleman|husband
 PERSON_WORD = re.compile(r"\b(?:woman|women|man|men|girl|boy|lady|guy|person|she|he)\b", re.I)
 THING = re.compile(
     r"\b(?:hat|cap|helmet|hood|mask|veil|crown|tiara|necklace|pendant|locket|bracelet|ring|earrings?|watch|glasses|"
-    r"sunglasses|scarf|tie|jacket|coat|blazer|vest|shirt|t-shirt|blouse|dress|skirt|gown|robe|sweater|hoodie|cardigan|"
+    r"sunglasses|scarf|tie|jacket|coat|blazer|vest|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|gown|robe|sweater|hoodie|cardigan|"
     r"uniform|suit|pants|trousers|jeans|shorts|leggings|stockings|tights|lingerie|bra|panties|corset|bodysuit|swimsuit|"
     r"bikini|apron|boots?|shoes?|heels|sneakers|sandals|slippers|gloves?|belt|bag|handbag|purse|backpack|briefcase|"
     r"suitcase|wallet|phone|laptop|camera|book|notebook|letter|envelope|map|keys?|knife|dagger|sword|axe|gun|pistol|"
@@ -183,13 +183,13 @@ BELT_IT = re.compile(r"\b(?:locks?|locked|locking|fastens?|fastened|buckles?|buc
 BLINDFOLD = re.compile(r"\bblindfold(?:s|ed|ing)?\b", re.I)
 DRESS =re.compile(r"\b(?:gets dressed|got dressed|dresses|puts (?:her|his|their) clothes (?:back )?on|pulls (?:her|his|"
                    r"their) clothes (?:back )?on)\b", re.I)
-CLOTHING = (r"(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|skirt|sweater|hoodie|cardigan|top|tank top|pants|trousers|"
+CLOTHING = (r"(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|sweater|hoodie|cardigan|top|tank top|pants|trousers|"
             r"jeans|shorts|bra|panties|underwear|lingerie|stockings|tights|socks|shoes|boots|heels|sneakers|hat|cap|"
             r"glasses|sunglasses|robe|gown|vest|tie|scarf|gloves|corset|uniform|suit|apron|mask|diaper|nappy|knickers|"
             r"thong|briefs|boxers|crotch chain|crotch-chain)")
 WORN = CLOTHING + r"(?:e?s)?"
 CLOTHING_NAMES = set(CLOTHING[3:-1].split("|"))
-GARMENT = re.compile(r"\b(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|skirt|sweater|hoodie|cardigan|top|pants|"
+GARMENT = re.compile(r"\b(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|sweater|hoodie|cardigan|top|pants|"
                      r"trousers|jeans|shorts|bra|panties|underwear|lingerie|stockings|tights|socks|robe|gown|vest|"
                      r"corset|uniform|suit|apron|diaper|nappy|clothes|clothing|outfit|wearing|wears|dressed in)\b", re.I)
 COVERING = (r"(?:%s|clothes|clothing|outfit|leggings|sweatpants|joggers|pajamas|pyjamas|onesie|overalls|dungarees|"
@@ -199,13 +199,12 @@ WHOLE_OUTFIT = ("clothes", "clothing", "outfit")
 LOGO_NOUN = re.compile(r"\b(?:logos?|emblems?|insignias?|crests?|badges?|patch(?:es)?|decals?|graphics?|prints?|"
                        r"artwork|motifs?|designs?|symbols?|mascots?|icons?)\b", re.I)
 LOGO = re.compile(r"%s|\b(?:printed|embroidered|stitched|screen-?printed)\b" % LOGO_NOUN.pattern, re.I)
-LOGO_HOLDER = re.compile(r"\b(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|skirt|sweater|hoodie|cardigan|tank top|"
+LOGO_HOLDER = re.compile(r"\b(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|sweater|hoodie|cardigan|tank top|"
                          r"crop top|top|pants|trousers|jeans|shorts|bra|panties|underwear|lingerie|stockings|tights|"
                          r"socks|shoes|boots|heels|sneakers|hat|cap|beanie|helmet|hood|robe|gown|vest|tie|scarf|gloves|"
                          r"corset|uniform|suit|apron|mask|knickers|thong|briefs|boxers|jersey|tee|polo|leggings|"
                          r"sweatpants|joggers|jumpsuit|bodysuit|leotard|swimsuit|bikini|pajamas|pyjamas|overalls|bag|"
-                         r"handbag|backpack|purse|tote)\b", re.I)
-NO_LOGO_PICTURE = re.compile(r"\b(?:diapers?|diapered|nappy|nappies|pull-?ups?)\b", re.I)
+                         r"handbag|backpack|purse|tote|diapers?|nappy|nappies|pull-?ups?)\b", re.I)
 LOGO_WHERE = re.compile(r"\bon\s+(?:the\s+|its\s+|her\s+|his\s+|their\s+)?((?:left\s+|right\s+|upper\s+|lower\s+)?"
                         r"(?:front|back|chest|breast|sleeve|arm|shoulder|pocket|hood|collar|waistband|seat|leg|hip|"
                         r"thigh|brim|side))\b", re.I)
@@ -215,7 +214,7 @@ UNDERWEAR = (r"(?:chastity[- ]belts?|crotch[- ]?chains?|diapers?|nappy|nappies|p
              r"boxers|thongs?|g-strings?)")
 UNDERWEAR_WORD = re.compile(r"\b%s\b|\bdiapered\b" % UNDERWEAR, re.I)
 DIAPERED = re.compile(r"\bdiapered\b\s*", re.I)
-LOWER_COVER = re.compile(r"^(?:shorts|pants|trousers|jeans|skirt|miniskirt|dress|gown|leggings|sweatpants|joggers|"
+LOWER_COVER = re.compile(r"^(?:shorts|pants|trousers|jeans|skirt|miniskirt|dress|sundress|minidress|gown|leggings|sweatpants|joggers|"
                          r"overalls|dungarees|romper|jumpsuit|onesie|pajamas|pyjamas|robe|nightgown|nightie|kilt|uniform|"
                          r"suit|bodysuit|leotard|swimsuit|clothes|clothing|outfit)$", re.I)
 LEAD = (r"((?:(?:she|he|they)\s+)?(?:(?:secretly|also|always|still|usually)\s+)*(?:(?:wears|wearing|is wearing|has on|"
@@ -255,7 +254,7 @@ CLOTHES_BACK_ON = re.compile(r"\b(?:puts?|putting|pulls?|pulled|slips?|slipped|g
                              r"(?:[\w-]+\s+){0,3}?%s)\s+(?:back\s+)?on\b(?!\s+(?:the|a|an|her|his|their|its|top|to|of|"
                              r"[A-Z][\w-]*'s)\b)" % (POSS, WORN), re.I)
 GARMENT_WORD = re.compile(r"\b%s\b" % WORN, re.I)
-STRIPPABLE = ("jacket", "coat", "blazer", "shirt", "t-shirt", "blouse", "dress", "skirt", "sweater", "hoodie", "cardigan",
+STRIPPABLE = ("jacket", "coat", "blazer", "shirt", "t-shirt", "blouse", "dress", "sundress", "minidress", "skirt", "miniskirt", "sweater", "hoodie", "cardigan",
               "top", "tank top", "pants", "trousers", "jeans", "shorts", "bra", "panties", "underwear", "lingerie",
               "stockings", "tights", "socks", "shoes", "boots", "heels", "sneakers", "hat", "cap", "robe", "gown", "vest",
               "tie", "scarf", "gloves", "corset", "uniform", "suit", "apron", "diaper", "nappy", "knickers", "thong",
@@ -344,6 +343,39 @@ LETS_OUT = re.compile(r"\b(?:lets?|helps?|helped|pulls?|pulled|drags?|dragged|ta
                       r"emerges?|emerged|tumbles?|tumbled|stumbles?|stumbled)\b[^.;]{0,25}?\bout\b(?!\s+(?:of|from)\b)",
                       re.I)
 CAGED = re.compile(r"\bcaged\b", re.I)
+POSE_OWN = r"(?:her|his|their)"
+POSE_DET = r"(?:the|a|an|her|his|their|its|[A-Z][\w'-]*'s)"
+POSE_PLACE = re.compile(
+    r"^(?:\s+(?:quietly|alone|together|still|comfortably|calmly|silently|patiently|nervously|side\s+by\s+side|back|"
+    r"up|down|close))*\s+((?:at|on|in|by|beside|next\s+to|near|across\s+from|against|under|onto|into|upon)\s+%s\s+"
+    r"[^,.;:!?\"]*?)(?=\s*[,.;:!?\"]|\s+(?:and|while|with|as|then|but|until|so|when|after|before|to|for|watching|"
+    r"reading|holding|drinking|eating|smiling|looking|talking|staring|waiting|listening)\b|\s*$)" % POSE_DET)
+POSES = [(kind, action, re.compile(pattern, re.I)) for kind, action, pattern in (
+    ("sitting", True, r"\b(?:sits?|sat|sitting)\s+(?:back\s+)?(?:down|up)\b|\b(?:takes?|took|taking)\s+a\s+seat\b"),
+    ("standing", True, r"\b(?:stands?|stood|standing)\s+(?:back\s+)?up\b|\b(?:gets?|got|getting)\s+(?:up|to\s+%s\s+"
+                       r"feet|out\s+of\s+(?:the\s+)?bed)\b|\b(?:rises?|rose|rising)\b(?=\s+(?:from|to|up|slowly|"
+                       r"quickly|and|,|\.))|\b(?:jumps?|jumped|leaps?|leapt|springs?|sprang)\s+(?:up|to\s+%s\s+feet)\b"
+                       % (POSE_OWN, POSE_OWN)),
+    ("lying", True, r"\b(?:lies|lay|lying|lays)\s+(?:back\s+)?down\b"),
+    ("kneeling", True, r"\b(?:kneels?|knelt|kneeling)\s+down\b|\b(?:drops?|dropped|sinks?|sank|falls?|fell|gets?|"
+                       r"got)\s+(?:down\s+)?(?:to|on|onto)\s+%s\s+knees\b" % POSE_OWN),
+    ("sitting", False, r"\b(?:sits?|sat|sitting|seated)\b"),
+    ("standing", False, r"\b(?:stands?|stood|standing)\b(?!\s+(?:out|for)\b)|\blean(?:s|ed|ing)?\s+against\b"),
+    ("lying", False, r"\b(?:lies|lying)\b(?!\s+(?:to|about)\b)|\blay\s+(?=(?:on|in|across|beside|next|back|curled|"
+                     r"flat|still|asleep)\b)"),
+    ("kneeling", False, r"\b(?:kneels?|knelt|kneeling)\b|\bon\s+%s\s+knees\b" % POSE_OWN),
+    ("standing", True, r"\b(?:walks?|walked|walking|runs?|ran|running|crosses|crossed|paces|paced|pacing|wanders?|"
+                       r"wandered|strolls?|strolled|marches|marched|dances|danced|dancing|enters|entered|leaves|"
+                       r"approaches|approached)\b(?!\s+(?:her|his|their)\s+(?:fingers|hands?)\b)|\b(?:heads?|headed|"
+                       r"goes|went|comes|came)\s+(?:to|toward|towards|for|out|back|into|over|inside|outside|in)\b|"
+                       r"\bsteps?\s+(?:forward|back|away|out|in|inside|outside|toward|towards|closer)\b"),
+)]
+POSE_SUBJECT_GAP = re.compile(r"^(?:'s)?\s*(?:(?:\w+ly|is|are|was|were|remains?|remained|stays?|stayed|keeps?|kept|"
+                              r"still|now|then|also|both|all|together|just|already|again|soon|finally|who|each|"
+                              r"slowly|quietly)\s+)*$", re.I)
+POSE_MOVES_INTO = re.compile(r"^(?:sits?|stands?|lies|kneels?|sat|stood|knelt|lay)$", re.I)
+POSE_LEAD_ONLY = re.compile(r"^\s*(?:(?:\w+ly|who|then|now|also|still|both|all|together|just|soon|finally|is|are|"
+                            r"was|were|remains?|stays?)\s+)*$", re.I)
 LOOK_IN = re.compile(r"\b(?:looks?|looking|looked|peers?|peering|peered|stares?|staring|stared|gazes?|gazing|glances?|"
                      r"reaches?|reaching|reached|points?|pointing|shines?|throws?|threw|tosses?|tossed|slides?|slid|"
                      r"leans?|leaning|calls?|whispers?|speaks?|shouts?|smiles?|watches|watching|sees|pushes?|puts?|"
@@ -528,6 +560,7 @@ class Status:
     naked: bool = False
     removed: tuple = ()
     added: tuple = ()
+    pose: str = ""
 
     def restrained(self):
         return bool(self.gag or self.wrists or self.ankles or self.held or self.collar or self.leash or self.belt
@@ -608,16 +641,12 @@ def garment_label(piece, holder):
 
 
 def logo_in(piece, item_name_=""):
-    """A picture tag's piece of a description that puts a logo on a garment: (garment, where on it), or None. A
-    piece naming a diaper gives ('', '') - a picture logo is never put on one."""
+    """A picture tag's piece of a description that puts a logo on a garment: (garment, where on it), or None."""
     if not LOGO.search(piece):
         return None
     holder = LOGO_HOLDER.search(piece) or LOGO_HOLDER.search(item_name_)
-    diaper = NO_LOGO_PICTURE.search(piece) or NO_LOGO_PICTURE.search(item_name_)
     if holder is None:
-        return ("", "") if diaper else None
-    if diaper and (not LOGO_HOLDER.search(piece) or diaper.start() < holder.start()):
-        return ("", "")
+        return None
     where = LOGO_WHERE.search(piece)
     source = piece if LOGO_HOLDER.search(piece) else item_name_
     return garment_label(source, holder.group(0)), (where.group(1).lower() if where else "")
@@ -737,9 +766,6 @@ def read_memory(text, pictures):
 
     for index, entry in enumerate(listed, 1):
         slot = entry.tag if tagged else index
-        for number in entry.dropped:
-            notes.append("picture %d is a logo on a diaper; picture logos are not put on diapers, so it is not used"
-                         % number)
         if entry.item:
             if entry.logos:
                 _, number, garment, where = entry.logos[0]
@@ -748,8 +774,7 @@ def read_memory(text, pictures):
                 loose.append(t)
             else:
                 t = Item(entry.name, entry.description, slot, picture(slot))
-                if LOGO_NOUN.search(entry.name) and not NO_LOGO_PICTURE.search("%s %s" % (entry.name,
-                                                                                         entry.description)):
+                if LOGO_NOUN.search(entry.name):
                     on = logo_in(entry.description, entry.name) if entry.description else None
                     t.garment, t.where = on if on and on[0] else ("", "")
                     loose.append(t)
@@ -1227,6 +1252,8 @@ def apply(status, event):
                        added=tuple(a for a in status.added if any(k in a for k in kept) or CROTCH_CHAIN.search(a)))
     if f == "inside":
         return replace(status, inside=v or "")
+    if f == "pose":
+        return replace(status, pose=v or "")
     if f == "removed":
         return replace(status, removed=status.removed + (v,) if v not in status.removed else status.removed,
                        added=tuple(a for a in status.added if not a.endswith(v)))
@@ -1456,6 +1483,55 @@ def hidden_under(person, status):
     on, known = worn(person, status), worn(person, Status())
     return [with_cover(l, on) for l in layers(person) + added_layers(status)
             if thing_worn(l.thing, status) and covered(l, on, known)]
+
+
+PEEK = re.compile(r"\b(?:show(?:s|ing|ed|n)?|flash(?:es|ing|ed)?|reveal(?:s|ing|ed)?|peek(?:s|ing|ed)?|"
+                  r"pok(?:es|ing|ed)\s+out|stick(?:s|ing)?\s+out|stuck\s+out|visible|can\s+be\s+seen|on\s+display|"
+                  r"display(?:s|ing|ed)?)\b", re.I)
+PEEK_BEND = re.compile(r"\bbend(?:s|ing)?\s+(?:all\s+the\s+way\s+|right\s+|far\s+)?(?:over|down)\b|\bbent\s+over\b|"
+                       r"\btouch(?:es|ing)?\s+(?:her|his|their)\s+toes\b", re.I)
+PEEK_PART = r"(?:the\s+(?:back|hem|front)\s+of\s+)?(?:her|his|their|the)\s+(?:[\w-]+\s+)?"
+PEEK_SKIRT = r"(?:skirt|miniskirt|dress|minidress|sundress|gown|nightie|nightgown|hem|kilt)"
+PEEK_LIFT = re.compile(r"\b(?:lift|rais|hik|hitch|flip)\w*\s+(?:up\s+)?%s%s\b|\b(?:pull|tug|hold|bunch|gather)\w*\s+"
+                       r"(?:up\s+%s%s\b|%s%s\s+up\b)" % (PEEK_PART, PEEK_SKIRT, PEEK_PART, PEEK_SKIRT, PEEK_PART,
+                                                         PEEK_SKIRT), re.I)
+PEEK_HIDE = re.compile(r"\b(?:hid(?:e|es|ing|den)|conceal\w*|nobody|no\s+one|careful|unnoticed|discreet\w*|"
+                       r"(?:does\s+not|doesn't|don't|do\s+not|never|without)\s+(?:\w+\s+){0,2}?(?:show|reveal|flash)\w*|"
+                       r"not\s+to\s+(?:show|reveal|flash))\b", re.I)
+OPEN_COVER = re.compile(r"\b(?:skirt|miniskirt|dress|minidress|sundress|gown|nightie|nightgown|kilt)\b", re.I)
+
+
+def peeked(person, status, text, rivals=()):
+    """Layers under a skirt or dress that the shot still shows, with the skirt or dress kept on: a diaper as she bends
+    over or lifts the skirt, 'to show her diaper', 'her diaper peeks out'. Only skirts and dresses: under pants or
+    shorts a layer stays hidden. A sentence has to name the layer and say it shows, or have her bend over or lift the
+    skirt; 'hopes nobody notices her diaper' is not showing it. `rivals` are the names of others here who also have
+    something covered: then the layer is hers only when hers is the last of those names before it ('Mia bends over
+    to show her diaper while Ava watches' is Mia's). Returns (layer, how) with how in 'bend', 'lift' or ''."""
+    plain = masked(text)
+    found = []
+    names = re.compile(r"\b(%s)\b" % "|".join(re.escape(n) for n in (person.name,) + tuple(rivals)))
+    for layer in hidden_under(person, status):
+        if not OPEN_COVER.search(layer.cover or ""):
+            continue
+        noun = layer.noun()
+        word = re.compile(r"\b%s(?:e?s)?\b" % re.escape(noun), re.I)
+        for a, b in sentences(plain):
+            part = plain[a:b]
+            m = word.search(part)
+            if not m or PEEK_HIDE.search(part):
+                continue
+            if rivals:
+                before = names.findall(part[:m.start()])
+                if not before or before[-1] != person.name:
+                    continue
+            how = "lift" if PEEK_LIFT.search(part) else "bend" if PEEK_BEND.search(part) else ""
+            if how or PEEK.search(part):
+                if not how and PEEK_BEND.search(plain):
+                    how = "bend"
+                found.append((layer, how))
+                break
+    return found
 
 
 def shown_layers(person, status):
@@ -1879,6 +1955,48 @@ class Reader:
                 out.append(Event(person, "inside", None, True))
         return out
 
+    def pose_events(self, text, refs, a, b, default, fresh=False):
+        """Sitting, standing, lying and kneeling, with where ('sitting at the table'), so a pose carries from shot to
+        shot until the story changes it. 'Sits down', 'stands up' and walking somewhere change the pose during the
+        shot; 'sits at the table' is how someone already is, unless the shot carries on from one where they were
+        posed differently (then they move into it). A pose word counts only when it belongs to a person ('the cup
+        sits on the table' does not), and belongs to whoever is named right before it ('Mia sits on Jon's lap')."""
+        found = []
+        for kind, action, pattern in POSES:
+            for m in pattern.finditer(text, a, b):
+                if not any(s < m.end() and m.start() < e for s, e, _, _, _ in found):
+                    found.append((m.start(), m.end(), kind, action, m))
+        out = []
+        for s, e, kind, action, m in sorted(found, key=lambda f: f[0]):
+            w = window_start(text, a, s)
+            window = text[w:s]
+            if ATTEMPT.search(window) or NEGATION.search(window):
+                continue
+            owners = [r for r in refs if w <= r.start and r.end <= s]
+            if owners and not POSE_SUBJECT_GAP.match(text[owners[-1].end:s]):
+                continue
+            if not owners and not POSE_LEAD_ONLY.match(window):
+                continue
+            if owners:
+                person = owners[-1].person
+            else:
+                subjects = [r for r in refs if a <= r.start and r.end <= s and r.kind in ("name", "subject")]
+                person = subjects[-1].person if subjects else default
+            if person is None:
+                continue
+            place = POSE_PLACE.match(text[e:b])
+            where = place.group(1).strip() if place and (kind != "standing" or not action) else ""
+            value = "%s %s" % (kind, where) if where else kind
+            group = self.group_of(text, refs, a, b, s, e, person, m.group(0)) or [person]
+            moves = not action and not fresh and bool(POSE_MOVES_INTO.match(m.group(0).strip()))
+            for p in group:
+                before = self.states[p].pose
+                if not action and not where and before.split(" ")[0] == kind:
+                    out.append(Event(p, "pose", before, False))
+                    continue
+                out.append(Event(p, "pose", value, action or (moves and bool(before) and before != value)))
+        return out
+
     def start_from(self, text, default, source, notes):
         plain = masked(text)
         refs = self.names.refs(plain, {})
@@ -2019,6 +2137,7 @@ class Reader:
         for a, b in spans:
             events += self.events(plain, refs, a, b, default, holders)
             events += self.enclosure_events(plain, refs, a, b, default)
+            events += self.pose_events(plain, refs, a, b, default, shot.fresh)
         opened = bool(DOOR.search(plain))
         notes = []
         for event in events:

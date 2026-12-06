@@ -58,6 +58,13 @@ REFERENCE_FRAMES = 30
 QUIET_TRIGGER = 0.4
 EAGER_LIMIT = 0.55
 EAGER_SHORTEST = 8
+SUSTAINED = 25
+BRIDGE_GAP = 2
+PITCH_ANCHOR = 2
+VOICE_FADE = 0.02
+VOICE_FLOOR = 0.004
+VOICE_TOP = 0.08
+VOICE_SHARE = 0.5
 BAND_LOW = 60.0
 BAND_HIGH = 1000.0
 EAGER_SHARE = 0.03
@@ -99,6 +106,7 @@ class Bundle:
     revision: str
     folder: str
     files: tuple
+    address: str = ""
 
 
 WHISPER = Bundle(
@@ -131,7 +139,19 @@ def where(bundle, base=None):
     return os.path.join(base or root(), bundle.folder)
 
 
+SEPARATOR = Bundle(
+    name="HDemucs voice separator",
+    repo="",
+    revision="",
+    folder="hdemucs",
+    files=(("hdemucs_high_trained.pt", 334697255, "a004b2790d73ffeaa535db458a1a79b539dfdbafbccc31f275d07e632ebd7816"),),
+    address="https://download.pytorch.org/torchaudio/models/",
+)
+
+
 def url(bundle, name):
+    if bundle.address:
+        return bundle.address + name
     return "https://huggingface.co/%s/resolve/%s/%s" % (bundle.repo, bundle.revision, name)
 
 
@@ -415,7 +435,11 @@ class Ears:
 
     def hear(self, wave, rate):
         audio = mono_16k(wave, rate)
-        features = self.processor.feature_extractor(audio.numpy(), sampling_rate=RATE, return_tensors="pt").input_features
+        duration = audio.shape[0] / RATE
+        extracted = self.processor.feature_extractor(audio.numpy(), sampling_rate=RATE, return_tensors="pt",
+                                                     return_attention_mask=True)
+        features = extracted.input_features
+        mask = extracted.get("attention_mask")
         device = self.device()
         if device is not None:
             model = self.model.to(device)
@@ -423,11 +447,14 @@ class Ears:
         else:
             model = self.cpu_model()
             features = features.float()
+        # Whisper pads every clip to 30 s; without the mask its word times can land in the padding, past the end of
+        # the sound, where the voice check then finds no voice and lets the words go.
+        masked = {"attention_mask": mask.to(features.device)} if mask is not None else {}
         try:
             with torch.inference_mode():
                 try:
                     out = model.generate(input_features=features, task="transcribe", return_dict_in_generate=True,
-                                         output_scores=True, return_token_timestamps=True)
+                                         output_scores=True, return_token_timestamps=True, **masked)
                 except Exception:
                     out = model.generate(input_features=features, task="transcribe", return_dict_in_generate=True,
                                          output_scores=True)
@@ -439,7 +466,7 @@ class Ears:
         steps = len(scores)
         sequence = pick("sequences")[0].tolist()
         stamps = pick("token_timestamps")
-        stamps = stamps[0].float().tolist() if stamps is not None else []
+        stamps = [min(max(0.0, t), duration) for t in stamps[0].float().tolist()] if stamps is not None else []
         offset = len(sequence) - steps
         generated = sequence[-steps:] if steps else []
         language = next((self.languages[t] for t in sequence[:4] if t in self.languages), "")
@@ -469,6 +496,69 @@ class Ears:
 
     def rest(self):
         self.model.to("cpu")
+
+
+class Separator:
+    """Splits the voice out of a sound (HDemucs, the four-stem music separator that comes with torchaudio; its
+    'vocals' stem is any human voice, whispers included). Runs on the CPU, a second or two per shot, so it never
+    competes with H3 for the graphics card."""
+    RATE = 44100
+
+    def __init__(self, folder):
+        import torchaudio
+        model = torchaudio.models.hdemucs_high(sources=["drums", "bass", "other", "vocals"])
+        state = torch.load(os.path.join(folder, SEPARATOR.files[0][0]), map_location="cpu", weights_only=True)
+        model.load_state_dict(state)
+        self.model = model.eval()
+
+    def voice(self, wave, rate):
+        """The voice in a sound, in the same layout and rate as `wave` ([1, channels, samples] or flat)."""
+        import torchaudio.functional as AF
+        x = (wave[0] if wave.ndim == 3 else wave.reshape(1, -1)).detach().float().cpu()
+        channels, n = x.shape
+        stereo = x if channels == 2 else x.mean(0, keepdim=True).repeat(2, 1)
+        wide = AF.resample(stereo, int(rate), self.RATE) if int(rate) != self.RATE else stereo
+        ref = wide.mean(0)
+        std = ref.std() + 1e-8
+        with torch.inference_mode():
+            voice = self.model(((wide - ref.mean()) / std).unsqueeze(0))[0][3] * std
+        voice = AF.resample(voice, self.RATE, int(rate)) if int(rate) != self.RATE else voice
+        voice = F.pad(voice, (0, max(0, n - voice.shape[-1])))[:, :n]
+        if channels != 2:
+            voice = voice.mean(0, keepdim=True).repeat(channels, 1)
+        voice = voice.to(wave.device, wave.dtype)
+        return voice.unsqueeze(0) if wave.ndim == 3 else voice.reshape(wave.shape)
+
+
+def remove_voice(wave, rate, spans, separator, fade=VOICE_FADE):
+    """The sound with the voice taken out inside `spans` (seconds), fading in and out over `fade` inside each span;
+    everything else (steps, cloth, the room, the rest of the voice) stays exactly as it was."""
+    voice = separator.voice(wave, rate)
+    n = wave.shape[-1]
+    gain = torch.zeros(n)
+    ramp = max(1, int(fade * rate))
+    for a, b in spans:
+        ia, ib = max(0, int(a * rate)), min(n, int(b * rate))
+        if ib - ia < 2:
+            continue
+        edge = min(ramp, (ib - ia) // 2)
+        piece = torch.ones(ib - ia)
+        if ia > 0:                                   # no fade where the span starts or ends with the sound itself
+            piece[:edge] = torch.linspace(0, 1, edge)
+        if ib < n:
+            piece[ib - ia - edge:] = torch.linspace(1, 0, edge)
+        gain[ia:ib] = torch.maximum(gain[ia:ib], piece)
+    gain = gain.to(wave.device, wave.dtype)
+    return wave - voice * gain
+
+
+SEPARATORS = {}
+
+
+def separator(folder):
+    if folder not in SEPARATORS:
+        SEPARATORS[folder] = Separator(folder)
+    return SEPARATORS[folder]
 
 
 def ears(folder):
@@ -908,7 +998,70 @@ def tidy_spans(spans, keep, duration):
     return [(a, b) for a, b in joined if b - a >= 0.05]
 
 
-def unwanted_spans(wave, rate, voices, verdict=None, quiet_before=False, forced=()):
+def voice_frames(wave, rate, separator):
+    """The frames (10 ms, as the pitch track) where the voice split out by `separator` carries the sound: loud
+    enough to hear and most of what is there. Whispers count; clinks, pours and room noise do not."""
+    m = mono_16k(wave, rate)
+    if m.shape[0] < FRAME:
+        return torch.zeros(0, dtype=torch.bool)
+    v = mono_16k(separator.voice(wave, rate), rate)
+    fv = v.unfold(0, FRAME, HOP).pow(2).mean(1).sqrt()
+    fm = m.unfold(0, FRAME, HOP).pow(2).mean(1).sqrt()
+    floor = max(VOICE_FLOOR, VOICE_TOP * float(fm.quantile(0.95)))
+    return (fv >= floor) & (fv >= VOICE_SHARE * fm)
+
+
+def real_voice(mono, loose, voiced, vocal=None):
+    """The frames that are surely a voice: a clear pitch (the strict tracker), loose voicing that goes on for a
+    while (mumbling), or, given `vocal` (from voice_frames), the separated voice (whispers). The loose tracker alone
+    also takes clinks, taps and pours as short bursts of 'voice', and Whisper, given those, makes up words for them
+    ('Thank you.'), which are then not babble at all."""
+    strict = pitch_track(mono)
+    sure = torch.zeros(loose.numel(), dtype=torch.bool)
+    n = min(strict.numel(), loose.numel())
+    sure[:n] = (strict[:n] > 0) & voiced[:n]
+    for a, b in stretches(loose * voiced):
+        if b - a >= SUSTAINED:
+            sure[a:b] = True
+    bridged = voiced.clone()
+    for a, b in stretches((~voiced).float()):
+        if b - a <= BRIDGE_GAP and a > 0 and b < bridged.numel():
+            bridged[a:b] = True
+    for a, b in stretches(bridged.float()):
+        if b - a >= SUSTAINED and int((strict[a:min(b, n)] > 0).sum()) >= PITCH_ANCHOR:
+            sure[a:b] |= voiced[a:b]
+    if vocal is not None:
+        k = min(vocal.numel(), sure.numel())
+        sure[:k] |= vocal[:k]
+    return sure
+
+
+def outside_lines(verdict):
+    """Whisper times of the unscripted words heard before the first scripted word or after the last one. Words
+    inside the lines are left out: there an 'unscripted' word is as likely Whisper mishearing a line as babble, and
+    the lines are never touched."""
+    marks = list(verdict.marks) if verdict is not None else []
+    lines = [i for i, m in enumerate(marks) if m[2] == "line"]
+    if not lines:
+        return []
+    return [(s, e) for i, (s, e, kind) in enumerate(marks) if kind == "extra" and (i < lines[0] or i > lines[-1])]
+
+
+def heard_extras(times, is_voice):
+    """Of unscripted words' Whisper times, (start, end), those where there is really a voice: run straight on from a
+    line ('...love it. Yeah.'), such a word sits in the same stretch of voice as the line, and only Whisper's timing
+    tells them apart."""
+    out = []
+    for s, e in times:
+        if s is None:
+            continue
+        e = e if e is not None and e > s else s + WORD_LONGEST
+        if is_voice(s, e):
+            out.append((s, e))
+    return out
+
+
+def unwanted_spans(wave, rate, voices, verdict=None, quiet_before=False, forced=(), vocal=None):
     """Stretches of the sound, as (start, end) seconds, to make again because someone is heard who should not be:
     voices found by pitch from people with no lines, unscripted words Whisper heard (only where a voice is really
     there; Whisper's guesses over silence are left alone), and, with quiet_before, any voice at all before the first
@@ -923,10 +1076,16 @@ def unwanted_spans(wave, rate, voices, verdict=None, quiet_before=False, forced=
     if bool(voiced.any()):
         voiced[voiced.clone()] = ~steady_tone(loose[voiced])
     times = torch.arange(loose.numel()) * HOP / RATE
+    sure = real_voice(mono, loose, voiced, vocal)
+
+    def is_voice(a, b):
+        return int((sure & (times >= a) & (times < b)).sum()) >= SHORTEST_RUN
+
     owned = voice_owners(loose * voiced, verdict.marks if verdict else [])
-    taken = [(a, b) for a, b, kind in owned if kind == "extra"]
+    taken = [(a, b) for a, b, kind in owned if kind == "extra" and is_voice(a, b)]
     keep = [(a, b) for a, b, kind in owned if kind == "line"] or list(verdict.scripted if verdict else [])
     keep = [piece for a, b in keep for piece in cut_out((max(0.0, a - SCRIPT_MARGIN), b + SCRIPT_MARGIN), taken)]
+    keep = [piece for a, b in keep for piece in cut_out((a, b), heard_extras(outside_lines(verdict), is_voice))]
     protected = torch.zeros(loose.numel(), dtype=torch.bool)
     for a, b in keep:
         protected |= (times >= a) & (times < b)
@@ -934,7 +1093,7 @@ def unwanted_spans(wave, rate, voices, verdict=None, quiet_before=False, forced=
     lines = [a for a, _, kind in owned if kind == "line"]
     if quiet_before and lines:
         first = min(lines)
-        early = [(a * HOP / RATE, b * HOP / RATE + FRAME / RATE) for a, b in stretches(loose * voiced)
+        early = [(a * HOP / RATE, b * HOP / RATE + FRAME / RATE) for a, b in stretches(loose * sure)
                  if b - a >= 3 and b * HOP / RATE + FRAME / RATE <= first - BEFORE_GAP]
         if sum(b - a for a, b in early) >= TALK_AFTER:
             found += early
@@ -957,7 +1116,7 @@ def unwanted_spans(wave, rate, voices, verdict=None, quiet_before=False, forced=
         if start is None or any(fa <= start <= (fb if fb is not None else fa + WORD_LONGEST) for _, fa, fb in forced):
             continue
         near = (times >= start - HEARD_SLACK) & (times < (end or start) + HEARD_SLACK) & ~protected
-        heard = torch.nonzero(voiced & near).view(-1)
+        heard = torch.nonzero(sure & near).view(-1)
         if heard.numel() >= SHORTEST_RUN:
             a, b = float(times[heard[0]]), float(times[heard[-1]]) + FRAME / RATE
             mine = [(sa, sb) for sa, sb in taken if sb > start - HEARD_SLACK and sa < (end or start) + HEARD_SLACK]
@@ -996,25 +1155,36 @@ def line_pace(wave, rate, verdict, gap=0.3):
     return words / seconds if seconds > 0.5 else None
 
 
-def talk_after_lines(wave, rate, verdict, by_pitch=True):
+def talk_after_lines(wave, rate, verdict, by_pitch=True, vocal=None):
     """When H3 keeps talking after the last scripted word (filling the rest of the shot): (end of the last scripted
     word, start of the talk after it) in seconds, else None. Talk is an unscripted word Whisper heard, or, with
     by_pitch (nobody in the shot has a described sound like a moan), any voice at all."""
     if verdict is None or not verdict.lines_ok or not any(kind == "line" for _, _, kind in verdict.marks):
         return None
-    loose = pitch_track(mono_16k(wave, rate), EAGER_LIMIT, EAGER_SHARE)
+    mono = mono_16k(wave, rate)
+    loose = pitch_track(mono, EAGER_LIMIT, EAGER_SHARE)
     voiced = loose > 0
     if bool(voiced.any()):
         voiced[voiced.clone()] = ~steady_tone(loose[voiced])
-    track = loose * voiced
-    owned = voice_owners(track, verdict.marks)
+    owned = voice_owners(loose * voiced, verdict.marks)
+    sure = real_voice(mono, loose, voiced, vocal)
+    track = loose * sure
+    owned = [(a, b, kind) for a, b, kind in owned
+             if kind != "extra" or int(sure[int(a * RATE / HOP):int(b * RATE / HOP) + 1].sum()) >= SHORTEST_RUN]
     lines = [b for _, b, kind in owned if kind == "line"]
     if lines:
         end = max(lines)
     else:
         end = max(min(e if e is not None and e > s else s + WORD_LONGEST, s + WORD_LONGEST)
                   for s, e, kind in verdict.marks if kind == "line")
-    later = [a for a, _, kind in owned if kind == "extra" and a >= end - SCRIPT_MARGIN]
+    marks = list(verdict.marks)
+    last = max(i for i, m in enumerate(marks) if m[2] == "line")
+    times = torch.arange(sure.numel()) * HOP / RATE
+    run_on = [s for s, _ in heard_extras([(s, e) for s, e, k in marks[last + 1:] if k == "extra"],
+                                         lambda a, b: int((sure & (times >= a) & (times < b)).sum()) >= SHORTEST_RUN)]
+    if run_on:
+        end = min(end, max(marks[last][0], run_on[0]))
+    later = [a for a, _, kind in owned if kind == "extra" and a >= end - SCRIPT_MARGIN] + run_on[:1]
     if by_pitch:
         rest = [(a * HOP / RATE, (b - a) * HOP / RATE) for a, b in stretches(track) if a * HOP / RATE > end]
         if sum(length for _, length in rest) >= TALK_AFTER:

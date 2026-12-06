@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import story
+from . import timing
 
 ONLY = ("Show only what this prompt describes: the people, objects, places, actions and sounds it names, each exactly "
         "as and where it says, in one continuous take, with every sound coming from something happening in the scene.")
@@ -12,6 +13,8 @@ OPENS = "The video opens directly on the scene itself, already in motion: "
 WORDLESS = ("Every voice in this shot is wordless and no word of this prompt is said aloud; the soundtrack holds breathing, "
             "movement, the sounds of the place and the sounds this prompt describes.")
 STARTS_TALKING = "The first <d> line starts right as the shot begins, with no talking before it."
+TALKS_AFTER_ACTION = ("The action written before the first <d> line plays out in full first, without a word, and the "
+                      "first <d> line starts as soon as it is done.")
 SPOKEN_ONLY = ("Only the words inside <d> blocks are said aloud; every other word of this prompt describes the picture and "
                "the sound and is never spoken.")
 LANGUAGE = "English"
@@ -271,7 +274,7 @@ def diaper_lines(facts, ordered):
     for p in facts.present:
         start, end = facts.start[p], facts.end[p]
         found = ([l.thing for l in story.revealed(p, start, end)] + [l.thing for l in story.shown_layers(p, start)]
-                 + [l.thing for l in story.shown_layers(p, end)])
+                 + [l.thing for l in story.shown_layers(p, end)] + [l.thing for l, _ in peeking(p, facts)])
         showing = [t for t in dict.fromkeys(found) if story.thing_worn(t, start) or story.thing_worn(t, end)]
         nappies = [t for t in showing if DIAPER.search(t)]
         if nappies:
@@ -380,10 +383,32 @@ def kept(start, end, key):
     return bool(getattr(end, keys[key]))
 
 
+POSE_WORDS = {"sitting": "seated", "standing": "standing", "lying": "lying", "kneeling": "kneeling"}
+POSE_HOLD = {"sitting": "does not stand up", "standing": "does not sit or lie down", "lying": "does not get up",
+             "kneeling": "does not get up"}
+
+
+def pose_words(pose):
+    kind, _, where = pose.partition(" ")
+    return POSE_WORDS.get(kind, kind) + (" " + where if where else "")
+
+
+def pose_lines(p, start, end):
+    """Keep a pose from earlier in the story: a person sitting stays seated until the story has them stand up."""
+    if not start.pose:
+        return []
+    if start.pose == end.pose:
+        kind = start.pose.split(" ")[0]
+        return ["%s stays %s the whole shot and %s." % (p.name, pose_words(start.pose), POSE_HOLD.get(kind, "")
+                                                        or "keeps that pose")]
+    return ["At the start of the shot, %s is %s." % (p.name, pose_words(start.pose))]
+
+
 def state_lines(facts, belt_label):
     out = []
     for p in facts.present:
         start, end = facts.start[p], facts.end[p]
+        out += pose_lines(p, start, end)
         for key, words in state_parts(p, start, facts.present, belt_label):
             if key == "belt":
                 hidden_start, hidden_end = story.belt_cover(p, start), story.belt_cover(p, end)
@@ -559,6 +584,28 @@ def about(name, description):
     return "%s is %s." % (name, text)
 
 
+def peeking(p, facts):
+    """Layers under a skirt or dress that this shot shows with the skirt or dress still on (story.peeked), the
+    chastity belt aside (it has its own wording). When someone else here also has something covered, the layer has to
+    be named as hers (story.peeked)."""
+    rivals = tuple(q.name for q in facts.present if q is not p and story.hidden_under(q, facts.end[q]))
+    return [(l, how) for l, how in story.peeked(p, facts.end[p], facts.shot.text, rivals) if "chastity" not in l.noun()]
+
+
+def peek_words(p, layer, how):
+    """How a layer under a skirt or dress shows while the skirt or dress stays on: beneath its hem as it rides up when
+    she bends over, or where it is lifted."""
+    his, she = p.word("possessive"), p.word("subject")
+    noun, cover = layer.noun(), story.bare_cover(layer.cover)
+    keep = "%s keeps %s %s on over %s %s the whole shot, and the %s stays on %s" % (
+        p.name, his, cover, his, noun, noun, p.word("object"))
+    shows = {"bend": "as %s bends over, the %s rides up at the back and the %s shows clearly beneath its hem"
+                     % (she, cover, noun),
+             "lift": "where the %s is lifted, the %s shows clearly beneath it" % (cover, noun)
+             }.get(how, "the %s shows clearly beneath the hem of %s %s" % (noun, his, cover))
+    return "%s; %s." % (keep, shows)
+
+
 def person_lines(present, labels, facts):
     out = []
     for p in present:
@@ -585,7 +632,11 @@ def person_lines(present, labels, facts):
             out.append("%s's %s %s off the whole shot." % (p.name, join(stay_off), "stay" if plural else "stays"))
         action = story.masked(facts.shot.text)
         still = {l.thing for l in story.hidden_under(p, end)}
+        peeks = {l.thing: how for l, how in peeking(p, facts)}
         for layer in story.hidden_under(p, start):
+            if layer.thing in still and layer.thing in peeks and layer.cover:
+                out.append(peek_words(p, layer, peeks[layer.thing]))
+                continue
             if layer.thing in still and layer.cover and re.search(r"\b%ss?\b" % re.escape(layer.noun()), action, re.I):
                 out.append("The %s stays completely hidden under %s's %s for the whole shot; no part of it shows." % (
                     layer.noun(), p.name, layer.cover))
@@ -697,7 +748,8 @@ def speech_lines(facts, gagged, ids=None):
             out.append("Only one voice speaks, saying only the words inside the <d> blocks, exactly once each and "
                        "nothing else; every other voice in the shot is wordless.")
         out.append(SPOKEN_ONLY)
-        out.append(STARTS_TALKING)
+        lead = timing.parts(facts.shot.text, spoken)[0]
+        out.append(TALKS_AFTER_ACTION if lead >= timing.MOVE else STARTS_TALKING)
         for p in speakers:
             if p in facts.off:
                 out.append("%s stays off screen in this shot; only %s voice is heard." % (p.name, p.word("possessive")))

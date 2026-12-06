@@ -12,8 +12,7 @@ before it, so the whole thing plays as one continuous video with matching audio.
 
 ## What it does
 
-- **One shot per paragraph.** Each shot is only as long as its paragraph needs, up to a limit you set. Shots with
-  dialogue are sized to the spoken lines, so H3 has no spare time to fill with extra talking.
+- **One shot per paragraph.** Each shot is only as long as its paragraph needs, up to a limit you set.
 - **Keeps people looking the same.** Give each character a reference picture, and the node shows it to H3 in every
   shot. It also keeps track of who is on screen and what they are wearing as the story goes on.
 - **Keeps descriptions out of the dialogue.** Spoken lines go to H3 in its own dialogue format, so the scene, the
@@ -25,6 +24,8 @@ before it, so the whole thing plays as one continuous video with matching audio.
     rest of the shot keeps its own sound.
   - Words read out from the prompt, the anchor or the character memory are always redone, even in shots with a radio
     or a crowd, where the rest of the voice check is off.
+  - Babble that comes back after redoing is removed with voice separation. Only the voice comes out, only in those
+    moments; footsteps, cloth, the room and the scripted lines stay as they are.
 - **Cleans up shot endings.** H3 sometimes flashes the reference picture at the end of a shot. The node finds this and
   redoes or trims those frames.
 - **Stops colour drift.** Each shot's colour and contrast are kept in line with shot 1, so the picture doesn't burn in
@@ -88,10 +89,15 @@ You also need:
   - the video VAE;
   - the audio VAE.
 
-**Whisper downloads itself on the first run.** It's large-v3-turbo, about 1.6 GB, saved into
-`ComfyUI/models/H3-LongVideos/whisper-large-v3-turbo`. The files come from a fixed version and are checked against
-known checksums. If the download fails, the node still runs. It skips the Whisper check but still uses its
-pitch-based check for unwanted voices.
+**Two models download themselves on the first run**, into `ComfyUI/models/H3-LongVideos`:
+
+- **Whisper large-v3-turbo** (about 1.6 GB) listens to every take.
+- **HDemucs** (about 330 MB, from pytorch.org) separates voices from the rest of the sound to remove babble. It runs
+  on the CPU and uses the torchaudio that comes with ComfyUI.
+
+Both come from fixed versions and are checked against known checksums. If a download fails, the node still runs
+without that part: without Whisper it still uses its pitch-based voice check; without HDemucs, babble that survives
+redoing stays in.
 
 ## Writing the story
 
@@ -187,7 +193,8 @@ added to every shot so the video stays in one place.
 ## Tips
 
 - **Babble.** Keep dialogue short and give each line its own shot. Lower `longest_shot` if extra words keep
-  appearing.
+  appearing. Some models (10Eros, Sulphur3) babble in almost every shot where people are on screen and nobody has a
+  line; the node removes that voice, but mouths may still move silently in those moments.
 - **Burn-in or harsh contrast.** If `info` says shot 1 already looks overdone, lower the LoRA strength or `cfg`.
   Later shots are matched to shot 1, so shot 1 sets the look.
 - **Faces drifting.** Connect a clear, front-facing picture for each character. The node shows them to H3 in every
