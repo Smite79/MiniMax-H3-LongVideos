@@ -33,7 +33,8 @@ RETRIES = 2
 SEED_STEP = 100
 LATIN_END = 0x024F
 CRY_CHARACTERS = set("啊阿哦噢喔嗯呜嗚唔哈呃嘿呀哎哼嘶呼嘤哇咿咦嗷喘噫呐吖嗬哟あぁいぃうぅえぇおぉんっーアァイィウゥエェオォンッはひふへほハヒフヘホ")
-ANNOTATION = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪+")
+ANNOTATION = re.compile(r"\[[^\]]*\]|\([^)]*\)|(?<![\w*])\*(?=[^\s*])[^*]*(?<=[^\s*])\*(?![\w*])|♪+")
+STRONG = re.compile(r"(?<![\w*])(\*{2,})(?=[^\s*])([^*]+?)(?<=[^\s*])\1(?![\w*])")
 SPEECH_NOTE = re.compile(r"speak|speech|talk|mumbl|murmur|mutter|chatter|babbl|gibberish|foreign|language|inaudible|"
                          r"indistinct|unintelligible|incoherent|vocaliz|conversation|voices", re.I)
 FRAME = 640
@@ -71,19 +72,26 @@ EAGER_SHARE = 0.03
 EAGER_TRIGGER = 0.2
 GUARD = 25
 LINE_GAP = 100
-NUMBERS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
-           "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
-           "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20"}
-WORD = r"[^\W_]+(?:['’][^\W_]+)?"
-CONTRACTIONS = {"im": "i am", "ive": "i have", "youre": "you are", "youve": "you have", "youll": "you will",
-                "youd": "you would", "hes": "he is", "shes": "she is", "its": "it is", "theyre": "they are",
-                "theyve": "they have", "theyll": "they will", "weve": "we have", "isnt": "is not", "arent": "are not",
-                "wasnt": "was not", "werent": "were not", "dont": "do not", "doesnt": "does not", "didnt": "did not",
-                "cant": "can not", "cannot": "can not", "wont": "will not", "wouldnt": "would not",
-                "couldnt": "could not", "shouldnt": "should not", "havent": "have not", "hasnt": "has not",
-                "thats": "that is", "whats": "what is", "wheres": "where is", "theres": "there is", "heres": "here is",
-                "lets": "let us", "gonna": "going to", "wanna": "want to", "gotta": "got to", "ok": "okay",
-                "yeah": "yes", "yep": "yes"}
+UNITS = {w: n for n, w in enumerate(("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                     "fourteen fifteen sixteen seventeen eighteen nineteen").split())}
+TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+SCALES = {"thousand": 1000, "million": 1000 ** 2, "billion": 1000 ** 3}
+MONEY = {"$": "dollars", "£": "pounds", "€": "euros"}
+WORD = r"[^\W_](?:[^\W_]|\*)*(?:['’][^\W_]+)?"
+AMOUNT = r"\d+(?:,\d{3})*(?:\.\d+)?(?![^\W_])"
+TOKEN = re.compile(r"(?P<money>[$£€])\s?(?P<amount>%s)|(?P<number>%s)(?:\s?(?P<percent>%%))?|(?P<word>%s)"
+                   % (AMOUNT, AMOUNT, WORD))
+CONTRACTED = {"nt": "not", "ll": "will", "re": "are", "ve": "have", "d": "would", "m": "am", "s": "is"}
+PERSONS = {"i", "you", "he", "she", "it", "we", "they", "that", "there", "here", "what", "where", "when", "why", "who",
+           "how"}
+UNMARKED = {"nt": {"do", "does", "did", "is", "are", "was", "were", "have", "has", "had", "would", "could", "should",
+                   "must", "need", "might", "ca", "wo", "sha"},
+            "ll": PERSONS, "re": PERSONS, "ve": PERSONS, "d": PERSONS, "m": {"i"},
+            "s": {"he", "she", "it", "that", "there", "here", "what", "where", "when", "why", "who", "how", "let"}}
+NEGATED = {"ca": "can", "wo": "will", "sha": "shall"}
+WHOLE = {"ill", "hell", "shell", "well", "ire", "here", "were", "whore", "id", "shed", "wed", "its", "lets"}
+SPOKEN = {"gonna": "going to", "wanna": "want to", "gotta": "got to", "cannot": "can not", "ok": "okay",
+          "yeah": "yes", "yep": "yes"}
 CRY_JOIN = 0.5
 ONSET_SLACK = 0.2
 WORD_LONGEST = 1.0
@@ -324,7 +332,9 @@ class Heard:
 class Verdict:
     """passed: the lines were heard as written and nothing else was said. lines_ok: the lines were heard (a shot is
     only made again from scratch when they were not). extra: unscripted words as (word, start, end) in seconds.
-    scripted: (start, end) of the words that belong to the lines, which are never touched."""
+    scripted: (start, end) of the words that belong to the lines, which are never touched. marks: (start, end, kind)
+    of each word heard, kind 'line' for a word the alignment gave to a line or one heard inside a line, 'extra' for
+    an unscripted word, 'other' for the rest."""
     passed: bool
     score: float
     reason: str
@@ -391,15 +401,11 @@ class Outcome:
 
 
 def mono_16k(wave, rate):
-    mono = wave[0].float().mean(0) if wave.ndim == 3 else wave.float().reshape(-1)
-    if rate != RATE:
-        try:
-            import comfy.audio
-            mono = comfy.audio.resample(mono.unsqueeze(0), int(rate), RATE)[0]
-        except Exception:
-            size = max(1, int(mono.shape[-1] * RATE / rate))
-            mono = F.interpolate(mono.view(1, 1, -1), size=size, mode="linear", align_corners=False).view(-1)
-    return mono.cpu()
+    """The sound as one channel at 16 kHz on the CPU, from [1, channels, samples] or flat. It is resampled with
+    torchaudio's band-limited resampler, so nothing above 8 kHz folds down into the voice band."""
+    import torchaudio.functional as AF
+    mono = (wave[0].float().mean(0) if wave.ndim == 3 else wave.float().reshape(-1)).cpu()
+    return AF.resample(mono, int(rate), RATE) if int(rate) != RATE else mono
 
 
 class Ears:
@@ -434,6 +440,10 @@ class Ears:
         return self.small
 
     def hear(self, wave, rate):
+        """What Whisper heard in a sound: the text, the language, each word with its mean logprob, and each word's
+        (start, end) in seconds. Whisper pads every clip to 30 s, so the attention mask is passed along; without it
+        the word times can land in the padding, past the end of the sound, where the voice check then finds no voice
+        and lets the words go."""
         audio = mono_16k(wave, rate)
         duration = audio.shape[0] / RATE
         extracted = self.processor.feature_extractor(audio.numpy(), sampling_rate=RATE, return_tensors="pt",
@@ -447,8 +457,6 @@ class Ears:
         else:
             model = self.cpu_model()
             features = features.float()
-        # Whisper pads every clip to 30 s; without the mask its word times can land in the padding, past the end of
-        # the sound, where the voice check then finds no voice and lets the words go.
         masked = {"attention_mask": mask.to(features.device)} if mask is not None else {}
         try:
             with torch.inference_mode():
@@ -532,7 +540,8 @@ class Separator:
 
 def remove_voice(wave, rate, spans, separator, fade=VOICE_FADE):
     """The sound with the voice taken out inside `spans` (seconds), fading in and out over `fade` inside each span;
-    everything else (steps, cloth, the room, the rest of the voice) stays exactly as it was."""
+    everything else (steps, cloth, the room, the rest of the voice) stays exactly as it was. There is no fade where a
+    span starts or ends with the sound itself."""
     voice = separator.voice(wave, rate)
     n = wave.shape[-1]
     gain = torch.zeros(n)
@@ -543,7 +552,7 @@ def remove_voice(wave, rate, spans, separator, fade=VOICE_FADE):
             continue
         edge = min(ramp, (ib - ia) // 2)
         piece = torch.ones(ib - ia)
-        if ia > 0:                                   # no fade where the span starts or ends with the sound itself
+        if ia > 0:
             piece[:edge] = torch.linspace(0, 1, edge)
         if ib < n:
             piece[ib - ia - edge:] = torch.linspace(1, 0, edge)
@@ -568,27 +577,105 @@ def ears(folder):
 
 
 def plain(text):
-    return ANNOTATION.sub(" ", text or "")
+    """The text with its notes ('[music]', '(sighs)', '*sighs*', '♪') and its bold marks ('**Stop**') turned into
+    spaces, one for each character, so every word keeps its place in the text. The asterisks of a note or of bold
+    stand outside the words they wrap; asterisks inside or at the end of a word are letters Whisper hid ('f***ing')
+    and stay with the word."""
+    text = STRONG.sub(lambda m: " " * len(m.group(1)) + m.group(2) + " " * len(m.group(1)), text or "")
+    return ANNOTATION.sub(lambda m: " " * len(m.group(0)), text)
 
 
 def foreign(text):
     return sum(1 for c in text if c.isalpha() and ord(c) > LATIN_END and c not in CRY_CHARACTERS) >= 2
 
 
-def normal(word):
-    word = word.lower().replace("'", "").replace("’", "")
-    return NUMBERS.get(word, word)
+def opened(stem, tail, marked):
+    """A contraction cut into stem and tail ('wo', 'nt'; 'she', 's') as the words it stands for (will, not; she, is),
+    or None when it is not one. With its apostrophe written (`marked`) any stem goes, except that a tail 's only
+    opens after the words in UNMARKED['s'] ("John's" stays one word); without it only the stems in UNMARKED do."""
+    if not stem or tail not in CONTRACTED:
+        return None
+    if (not marked or tail == "s") and stem not in UNMARKED[tail]:
+        return None
+    if (stem, tail) == ("let", "s"):
+        return ["let", "us"]
+    return [NEGATED.get(stem, stem) if tail == "nt" else stem, CONTRACTED[tail]]
 
 
 def normal_words(word):
-    """One written word as the plain words it stands for ("I'm" -> i, am), the same way for the script and for what
-    Whisper heard, so the two line up however either of them spells it."""
-    word = normal(word)
-    return CONTRACTIONS.get(word, word).split()
+    """One written word as the plain words it stands for, the same way for the script and for what Whisper heard, so
+    the two line up however either of them spells it: a contraction is opened up ("I'll" -> i, will; "won't" ->
+    will, not; "who's" -> who, is), also when written without its apostrophe ("dont") unless that spelling is a word
+    of its own (WHOLE: "were", "its", "ill"), and spoken forms are written out ("gonna" -> going, to)."""
+    word = word.lower().replace("’", "'")
+    stem, mark, tail = word.rpartition("'")
+    if mark:
+        if tail == "t" and stem.endswith("n"):
+            stem, tail = stem[:-1], "nt"
+        found = opened(stem, tail, True)
+    else:
+        found = None if word in WHOLE else next(
+            filter(None, (opened(word[:-len(end)], end, False) for end in CONTRACTED if word.endswith(end))), None)
+    if found:
+        return found
+    word = word.replace("'", "")
+    return SPOKEN.get(word, word).split()
+
+
+def number_at(words, i):
+    """Where the number words that start at words[i] end, and the number they make; (i, None) when words[i] is not
+    a number word. Words are (word, start, end)."""
+    total = part = 0
+    last = ceiling = None
+    j = i
+    while j < len(words):
+        word = words[j][0]
+        after = words[j + 1][0] if j + 1 < len(words) else ""
+        if word in UNITS and (last in (None, "hundred", "scale") or last == "tens" and 0 < UNITS[word] < 10):
+            part, last = part + UNITS[word], "unit"
+        elif word in TENS and last in (None, "hundred", "scale"):
+            part, last = part + TENS[word], "tens"
+        elif word == "hundred" and last in (None, "unit", "tens") and part < 100:
+            part, last = (part or 1) * 100, "hundred"
+        elif word in SCALES and last != "scale" and (ceiling is None or SCALES[word] < ceiling):
+            total, part, last, ceiling = total + (part or 1) * SCALES[word], 0, "scale", SCALES[word]
+        elif not (word == "and" and last in ("hundred", "scale") and (after in UNITS or after in TENS)):
+            break
+        j += 1
+    return j, (total + part if j > i else None)
+
+
+def numbers(words):
+    """Runs of number words as one number in digits, the way Whisper mostly writes them: twenty, one -> 21; one,
+    hundred, and, five -> 105; two, thousand -> 2000. Numbers said one after another stay apart (three, thirty ->
+    3, 30; one, two -> 1, 2). Takes and gives (word, start, end)."""
+    out, i = [], 0
+    while i < len(words):
+        j, value = number_at(words, i)
+        out.append((str(value), words[i][1], words[j - 1][2]) if j > i else words[i])
+        i = max(j, i + 1)
+    return out
+
+
+def spoken(text):
+    """The words of a text as (word, start, end), start and end being where the word stands in the text: notes left
+    out, each word in its plain form (normal_words), amounts as they are said ('$25' -> 25, dollars; '25%' -> 25,
+    percent; '1,000' -> 1000; '2.5' -> 2, point, 5) and number words as digits (numbers)."""
+    out = []
+    for m in TOKEN.finditer(plain(text)):
+        if m.group("word"):
+            said = normal_words(m.group("word"))
+        else:
+            whole, point, part = (m.group("amount") or m.group("number")).replace(",", "").partition(".")
+            said = [whole] + (["point", part] if point else [])
+            said += [MONEY[m.group("money")]] if m.group("money") else ["percent"] if m.group("percent") else []
+        out += [(w, m.start(), m.end()) for w in said]
+    return numbers(out)
 
 
 def words_of(text):
-    return [n for w in re.findall(WORD, plain(text)) for n in normal_words(w)]
+    """The words of a text in their plain form, as spoken() finds them."""
+    return [w for w, _, _ in spoken(text)]
 
 
 def is_cry(word):
@@ -601,44 +688,47 @@ def is_cry(word):
 
 def heard_words(heard):
     """What Whisper heard as (word, logprob, start, end), notes in brackets left out; and the notes that say a voice
-    was there ('(mumbling)') as (note, start, end). Times are None when Whisper gave none."""
-    out, notes = [], []
-    if not heard.words:
-        return [(w, 0.0, None, None) for w in words_of(heard.text)], [
-            (m.group(0), None, None) for m in ANNOTATION.finditer(heard.text or "") if SPEECH_NOTE.search(m.group(0))]
-    inside = None
-    for i, (chunk, logprob) in enumerate(heard.words):
-        start, end = heard.times[i] if i < len(heard.times) else (None, None)
-        if inside is not None:
-            inside[0] += " " + chunk
-            inside[2] = end
-            if re.search(r"[\])*]", chunk):
-                if SPEECH_NOTE.search(inside[0]):
-                    notes.append(tuple(inside))
-                inside = None
-            continue
-        for m in ANNOTATION.finditer(chunk):
-            if SPEECH_NOTE.search(m.group(0)):
-                notes.append((m.group(0), start, end))
-        rest = plain(chunk)
-        opened = re.search(r"[\[(*]", rest)
-        if opened:
-            inside = [rest[opened.start():], start, end]
-            rest = rest[:opened.start()]
-        out += [(w, logprob, start, end) for w in words_of(rest)]
+    was there ('(mumbling)') as (note, start, end). Notes and words are found in the whole text, so a note that runs
+    over several of Whisper's words is one note, and a bracket or an asterisk that never closes hides nothing. A word
+    has the times of the Whisper words it was written in and the mean of their logprobs. Times are None when Whisper
+    gave none."""
+    pieces = list(heard.words) if heard.words else [(heard.text or "", 0.0)]
+    times = [heard.times[i] if heard.words and i < len(heard.times) else (None, None) for i in range(len(pieces))]
+    text, ends = "", []
+    for chunk, _ in pieces:
+        text += (" " if text else "") + chunk
+        ends.append(len(text))
+
+    def piece(at):
+        return next(i for i, end in enumerate(ends) if at < end)
+
+    out = []
+    for word, begin, finish in spoken(text):
+        first, last = piece(begin), piece(finish - 1)
+        logprob = sum(p[1] for p in pieces[first:last + 1]) / (last + 1 - first)
+        out.append((word, logprob, times[first][0], times[last][1]))
+    notes = [(m.group(0), times[piece(m.start())][0], times[piece(m.end() - 1)][1])
+             for m in ANNOTATION.finditer(text) if SPEECH_NOTE.search(m.group(0))]
     return out, notes
 
 
+def same_letter(x, y):
+    return x == y or "*" in (x, y)
+
+
 def close(a, b):
-    if a == b:
+    """Whether a heard word is the script word: the same letter for letter, an asterisk standing for any one letter
+    ('f***' is 'fuck', as Whisper hides swearing), or, in words of five letters or more that start alike, one letter
+    added, dropped or changed (Whisper mishearing a name)."""
+    if len(a) == len(b) and all(same_letter(x, y) for x, y in zip(a, b)):
         return True
-    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1 or a[0] != b[0]:
+    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1 or not same_letter(a[0], b[0]):
         return False
     previous = list(range(len(b) + 1))
     for i, ca in enumerate(a, 1):
         row = [i]
         for j, cb in enumerate(b, 1):
-            row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (ca != cb)))
+            row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (not same_letter(ca, cb))))
         previous = row
     return previous[-1] <= 1
 
@@ -695,7 +785,7 @@ def judge(heard, lines):
     said = [s for s in said if not is_cry(s[0])]
     expected = [e for e in ([w for w in words_of(line) if not is_cry(w)] for line in lines) if e]
     extra = [(note, start, end) for note, start, end in notes]
-    verdict = judge_words(said, expected, extra, lines)
+    verdict, aligned = judge_words(said, expected, extra, lines)
     if verdict.extra:
         verdict.extra = with_cries(verdict.extra, cries, verdict.scripted)
         if verdict.lines_ok:
@@ -703,9 +793,10 @@ def judge(heard, lines):
             verdict.reason = "%s: %s" % (head, ", ".join(w + at(s) for w, s, _ in verdict.extra[:8]))
     flagged = {(w, s) for w, s, _ in verdict.extra}
     marks = [(s, e, "extra") for w, s, e in verdict.extra if s is not None]
-    for w, _, s, e in said + cries:
+    for (w, _, s, e), mine in zip(said + cries, aligned + [False] * len(cries)):
         if s is not None and (w, s) not in flagged:
-            marks.append((s, e, "line" if any(a <= s < b for a, b in verdict.scripted) else "other"))
+            inside = mine or any(a <= s < b for a, b in verdict.scripted)
+            marks.append((s, e, "line" if inside else "other"))
     verdict.marks = sorted(marks, key=lambda m: m[0])
     return verdict
 
@@ -746,47 +837,52 @@ def repeated(said, labels):
 
 
 def judge_words(said, expected, extra, lines):
-    if expected:
-        matched, labels = align(expected, said)
-        shares = [m / len(e) for m, e in zip(matched, expected)]
-        total = sum(len(e) for e in expected)
-        lines_ok = all(s >= MATCH_SHARE for s in shares)
-        spans = {}
-        for (w, logprob, start, end), (kind, line) in zip(said, labels):
-            if kind != "extra" and start is not None:
-                a, b = spans.get(line, (start, end))
-                spans[line] = (min(a, start), max(b, end))
-        scripted = sorted(spans.values())
-        again = repeated(said, labels)
-        stutter = []
-        for (w, logprob, start, end), (kind, _), twice in zip(said, labels, again):
-            if kind != "extra" or logprob <= SPOKE_LOGPROB:
-                continue
-            inside = start is not None and any(a <= start and end <= b for a, b in scripted)
-            if inside and twice:
-                stutter.append(w)
-            elif not inside:
-                extra.append((w, start, end))
-        score = sum(shares) / len(shares) - (len(extra) + len(stutter)) / max(1, total)
-        if not lines_ok:
-            return Verdict(False, score, "only %d%% of a line was heard" % int(min(shares) * 100), False, extra,
-                           scripted)
-        if stutter:
-            return Verdict(False, score, "words said twice inside a line: %s" % " ".join(stutter[:8]), False, extra,
-                           scripted)
+    """The verdict on the words heard (cries left out) against the words each line expects, and for each heard word
+    whether the alignment gave it to a line."""
+    if not expected:
+        if any(logprob > VOICE_LOGPROB for _, logprob, _, _ in said):
+            extra += [(w, s, e) for w, _, s, e in said]
+        else:
+            extra += [(w, s, e) for w, logprob, s, e in said if logprob > SPOKE_LOGPROB]
         if extra:
-            return Verdict(False, score, "%d unscripted word(s): %s" % (
-                len(extra), ", ".join(w + at(s) for w, s, _ in extra[:8])), True, extra, scripted)
-        return Verdict(True, score, "the lines were heard as written", True, [], scripted)
-    if any(logprob > VOICE_LOGPROB for _, logprob, _, _ in said):
-        bad = [(w, s, e) for w, _, s, e in said]
+            verdict = Verdict(False, -float(len(extra)), "words where nobody speaks: %s" % ", ".join(
+                w + at(s) for w, s, _ in extra[:8]), True, extra, [])
+        else:
+            verdict = Verdict(True, 0.0, "no words where nobody speaks", True, [], [])
+        return verdict, [False] * len(said)
+    matched, labels = align(expected, said)
+    shares = [m / len(e) for m, e in zip(matched, expected)]
+    total = sum(len(e) for e in expected)
+    lines_ok = all(s >= MATCH_SHARE for s in shares)
+    spans = {}
+    for (w, logprob, start, end), (kind, line) in zip(said, labels):
+        if kind != "extra" and start is not None:
+            a, b = spans.get(line, (start, end))
+            spans[line] = (min(a, start), max(b, end))
+    scripted = sorted(spans.values())
+    again = repeated(said, labels)
+    stutter = []
+    for (w, logprob, start, end), (kind, _), twice in zip(said, labels, again):
+        if kind != "extra" or logprob <= SPOKE_LOGPROB:
+            continue
+        inside = start is not None and any(a <= start and end <= b for a, b in scripted)
+        if inside and twice:
+            stutter.append(w)
+        elif not inside:
+            extra.append((w, start, end))
+    score = sum(shares) / len(shares) - (len(extra) + len(stutter)) / max(1, total)
+    if not lines_ok:
+        verdict = Verdict(False, score, "only %d%% of a line was heard" % int(min(shares) * 100), False, extra,
+                          scripted)
+    elif stutter:
+        verdict = Verdict(False, score, "words said twice inside a line: %s" % " ".join(stutter[:8]), False, extra,
+                          scripted)
+    elif extra:
+        verdict = Verdict(False, score, "%d unscripted word(s): %s" % (
+            len(extra), ", ".join(w + at(s) for w, s, _ in extra[:8])), True, extra, scripted)
     else:
-        bad = [(w, s, e) for w, logprob, s, e in said if logprob > SPOKE_LOGPROB]
-    extra += bad
-    if extra:
-        return Verdict(False, -float(len(extra)), "words where nobody speaks: %s" % ", ".join(
-            w + at(s) for w, s, _ in extra[:8]), True, extra, [])
-    return Verdict(True, 0.0, "no words where nobody speaks", True, [], [])
+        verdict = Verdict(True, score, "the lines were heard as written", True, [], scripted)
+    return verdict, [kind != "extra" for kind, _ in labels]
 
 
 def voice_band(mono):
@@ -886,7 +982,7 @@ def bridge(mask, gap):
     return out
 
 
-def voice_frames(track, sex):
+def pitch_frames(track, sex):
     """Frames of a man's ('he') or a woman's ('she') voice, leaving out steady tones and blips."""
     keep = band(track, sex)
     if bool(keep.any()):
@@ -899,7 +995,7 @@ def voice_frames(track, sex):
 def voice_seconds(mono):
     """Seconds of a man's voice and of a woman's voice in the audio, by pitch."""
     track = pitch_track(mono)
-    return {sex: float(voice_frames(track, sex).sum()) * HOP / RATE for sex in ("he", "she")}
+    return {sex: float(pitch_frames(track, sex).sum()) * HOP / RATE for sex in ("he", "she")}
 
 
 def stretches(track):

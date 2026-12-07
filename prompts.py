@@ -45,11 +45,7 @@ MEASURES = r"\b\d{2}[A-G]{0,3}\s?-\s?\d{2}\s?-\s?\d{2}\b"
 BODY = re.compile(r"\b(?:%s|%s|%s|%s|%s|%s|%s)\b|%s|%s|%s" % (THIN, HEAVY, SHAPED, FIT, SIZES, PARTS, WHOLE, HEIGHT,
                                                             WEIGHT, MEASURES), re.I)
 NOT_BODY = re.compile(r"\b(?:hair|eyes?|eyebrows?|skin|face|nails?|lips|beard|moustache|mustache|freckles|tattoos?|"
-                      r"glasses|makeup|smile|voice|wearing|wears|dressed|shirt|dress|jacket|coat|suit|jeans|skirt|boots|"
-                       r"shoes|uniform|years? old|age|shorts|pants|trousers|leggings|tights|stockings|socks|blouse|"
-                       r"sweater|hoodie|cardigan|bra|panties|underwear|lingerie|onesie|pajamas|pyjamas|"
-                       r"gown|robe|vest|corset|apron|heels|sneakers|sandals|gloves|hat|cap|scarf|clothes|clothing|"
-                      r"outfit)\b", re.I)
+                      r"makeup|smile|voice|wearing|wears|dressed|years? old|age)\b|%s" % story.ANY_GARMENT.pattern, re.I)
 ON_A_PART = re.compile(r"\b(?:%s|%s|%s|%s|%s)\s+(?:[a-z-]+\s+)?(?:%s)\b" % (THIN, HEAVY, SHAPED, FIT, SIZES, PARTS), re.I)
 SMALL = re.compile(r"\b(?:petite|tiny|slight|short|little|small\s+(?:frame|build|body|stature))\b", re.I)
 LARGE = re.compile(r"\b(?:tall|big|large|huge|giant|muscular|stocky|heavyset|burly|hulking|brawny)\b", re.I)
@@ -61,7 +57,6 @@ class Picture:
     image: object
     role: str
     owner: object
-    at: int
 
 
 @dataclass
@@ -73,6 +68,7 @@ class Written:
     gagged: list = field(default_factory=list)
     quiet: list = field(default_factory=list)
     inside: list = field(default_factory=list)
+    order: list = field(default_factory=list)
 
 
 def sentence(text):
@@ -215,14 +211,15 @@ def belt_going_on(p, label):
 
 
 def belt_lines(facts, belt_label):
-    """Design of a belt going on in this shot, or of a belt the shot only mentions."""
+    """Design of a belt going on in this shot, or of a chastity belt the shot only mentions by name ('chastity belt' or
+    'chastity device'; the word 'chastity' alone is not a belt)."""
     out = []
     for p in facts.present:
         start, end = facts.start[p], facts.end[p]
         if end.belt and not start.belt and not story.belt_cover(p, end):
             out.append(belt_going_on(p, belt_label))
     belted = any(facts.start[p].belt or facts.end[p].belt for p in facts.present)
-    if not out and not belted and re.search(r"\bchastity\b", story.masked(facts.shot.text), re.I):
+    if not out and not belted and story.CHASTITY.search(story.masked(facts.shot.text)):
         look, body, back = belt_design("the wearer's", belt_label)
         out.append("The chastity belt in this shot is made for a woman's body%s: %s. %s." % (look, body, back))
     return out
@@ -335,36 +332,15 @@ def same_place(a, b):
     return story.same_place(a, b)
 
 
-def first_sentence(text):
-    spans = story.sentences(text)
-    if not spans:
-        return text, ""
-    a, b = spans[0]
-    return text[:b], text[b:]
-
-
-def mention_at(text, names, thing):
-    low = story.masked(text)
-    if isinstance(thing, story.Person):
-        hits = [m.start() for f in names.get(thing, [thing.name]) for m in re.finditer(r"\b%s\b" % re.escape(f), low)]
-    else:
-        words = thing.name.lower().split()
-        hits = [m.start() for f in {thing.name.lower(), words[-1]}
-                for m in re.finditer(r"\b%s\b" % re.escape(f), low.lower())]
-    return min(hits) if hits else 10 ** 6
-
-
-def gather(facts, things, place_picture, text, names):
+def gather(facts, things, place_picture):
     found = []
     if place_picture is not None:
-        found.append(Picture(place_picture, "place", None, -1))
-    for order, p in enumerate(facts.present):
-        at = mention_at(text, names, p)
-        at = at if at < 10 ** 6 else 10 ** 5 + order
+        found.append(Picture(place_picture, "place", None))
+    for p in facts.present:
         if p.picture is not None:
-            found.append(Picture(p.picture, "person", p, at))
+            found.append(Picture(p.picture, "person", p))
         if p.face is not None:
-            found.append(Picture(p.face, "face", p, at))
+            found.append(Picture(p.face, "face", p))
     seen_on = {p: seen_layers(p, facts) for p in facts.present}
     items = list(facts.items)
     items += [t for t in things if t.owner in seen_on and not t.logo and t not in items
@@ -373,7 +349,7 @@ def gather(facts, things, place_picture, text, names):
     showing = [p for p in belted if (facts.start[p].belt and not story.belt_cover(p, facts.start[p]))
                or (facts.end[p].belt and not story.belt_cover(p, facts.end[p]))]
     if showing:
-        items += [t for t in things if is_belt(t)]
+        items += [t for t in things if is_belt(t) and t not in items and (t.owner is None or t.owner in showing)]
     hidden = {}
     for p in facts.present:
         still = {l.thing for l in story.hidden_under(p, facts.end[p])} - {l.thing for l in seen_on[p]}
@@ -382,7 +358,7 @@ def gather(facts, things, place_picture, text, names):
     for t in things:
         if t.logo and t.picture is not None and t.owner in facts.present and logo_shows(t, facts):
             seen.add(id(t))
-            found.append(Picture(t.picture, "logo", t, mention_at(text, names, t.owner)))
+            found.append(Picture(t.picture, "logo", t))
     for t in items:
         if t.picture is None or id(t) in seen or t.logo:
             continue
@@ -392,20 +368,20 @@ def gather(facts, things, place_picture, text, names):
                                      for n in hidden[t.owner]):
             continue
         seen.add(id(t))
-        found.append(Picture(t.picture, "item", t, mention_at(text, names, t)))
+        found.append(Picture(t.picture, "item", t))
     return found
 
 
-SKIRT_COVER = re.compile(r"\b(?:skirt|miniskirt|kilt)\b", re.I)
+HANGS = {"skirt": "hangs from %s waist", "dress": "has a skirt that hangs from %s waist",
+         "robe": "hangs loose past %s hips"}
 
 
 def hem_line(p, cover):
-    """A skirt or dress with underwear hidden under it, said so the video model keeps it a skirt with the hem down:
-    one open piece of fabric hanging around both legs. Saying what it covers (hips, thighs) reads as shorts."""
-    what = "hangs" if SKIRT_COVER.search(cover) else "has a skirt that hangs"
-    return ("%s's %s %s from %s waist as one open piece of fabric around both legs together; its hem sits at "
-            "mid-thigh or lower and stays down through every movement." % (p.name, cover, what,
-                                                                           p.word("possessive")))
+    """A skirt, dress or robe with underwear hidden under it, said so the video model keeps it hanging with the hem
+    down: one open piece of fabric around both legs. Saying what it covers (hips, thighs) reads as shorts."""
+    hangs = HANGS.get(story.garment_kind(cover), HANGS["dress"]) % p.word("possessive")
+    return ("%s's %s %s as one open piece of fabric around both legs together; its hem sits at mid-thigh or lower and "
+            "stays down through every movement." % (p.name, cover, hangs))
 
 
 COLOR = re.compile(r"\b(?:white|black|pink|red|blue|green|yellow|purple|orange|gr[ae]y|brown|beige|cream|ivory|navy|"
@@ -461,11 +437,12 @@ def peek_line(p, layer, how):
 
 
 def own_clothes(p, facts):
-    """Does p's clothing come from this prompt rather than p's picture? Yes once the outfit changes, and while p has
-    underwear on under other clothes, which a picture of p in it would otherwise put back on screen."""
-    start, end = facts.start[p], facts.end[p]
-    return (story.outfit_changed(start) or story.outfit_changed(end)
-            or any(l.underwear for s in (start, end) for l in story.hidden_under(p, s)))
+    """Does p's clothing come from this prompt rather than p's picture? Only once the story has changed p's outfit
+    (something came off or went on). Until then p's picture shows what p wears, and telling H3 otherwise has it
+    dress p anew from a few words in every shot, so p's clothes, and with them p's look, drift from shot to shot.
+    Underwear under p's clothes stays out of sight by going unnamed (see layer_lines), not by setting the picture
+    aside."""
+    return story.outfit_changed(facts.start[p]) or story.outfit_changed(facts.end[p])
 
 
 def names_garment(layer, word):
@@ -486,6 +463,30 @@ def seen_layers(p, facts):
     start, end = facts.start[p], facts.end[p]
     return ([l for l, _ in peeks(p, facts)] + story.revealed(p, start, end) + story.bared(p, start)
             + story.bared(p, end))
+
+
+def diaper_sound(p, facts):
+    """The sound p's diaper makes as p moves, when p has it on the whole shot: a crinkly plastic scrunch, or a
+    padded rustle for a cloth one. A diaper the shot does not show is heard but not named, since a video model draws
+    what a prompt names: the sound comes from under the clothes over it."""
+    start, end = facts.start[p], facts.end[p]
+    kept = {l.thing for l in story.diapers(p, end)}
+    worn = [l for l in story.diapers(p, start) if l.thing in kept]
+    if not worn:
+        return ""
+    his = p.word("possessive")
+    seen = {l.thing for l in seen_layers(p, facts)}
+    still = {l.thing for l in story.hidden_under(p, end)}
+    cover = next((l.cover for l in story.hidden_under(p, start) if l.thing in still and l.thing not in seen
+                  and story.DIAPER.search(l.thing) and l.cover), "")
+    sound = ("soft, padded rustling sound" if re.search(r"\bcloth\b", worn[0].thing, re.I)
+             else "soft, crinkly plastic scrunching sound")
+    if any(story.DIAPER.search(t) for t in seen):
+        heard = "%s diaper makes a %s" % (his, sound)
+    else:
+        heard = "a %s comes from %s" % (sound, "under %s %s" % (his, cover) if cover else "around %s hips" % his)
+    return ("Every time %s moves, %s, in time with each step, shift and bend, falling quiet the moment the movement "
+            "stops." % (p.name, heard))
 
 
 def logo_shows(t, facts):
@@ -517,14 +518,14 @@ def logo_lines(ordered, labels):
 
 
 def is_belt(thing):
-    name = thing.name.lower()
-    return "chastity" in name or name.endswith("belt")
+    """Is a character memory thing a chastity belt? Only when its name says so ('chastity belt', 'Mia's chastity
+    device'); a 'brown leather belt' is a belt worn with jeans."""
+    return "chastity" in thing.name.lower()
 
 
 def steady_rank(x):
-    """Continuing shots number their pictures in the same order every time (the place, then people and items in
-    character memory order), so a person keeps the same picture number from shot to shot and the model does not swap
-    faces between people."""
+    """Where a picture the shot's chain has not numbered yet goes: the place, then each person's picture with their
+    face right after it in character memory order, then items, then logos."""
     if x.role == "place":
         return -1
     slot = getattr(x.owner, "slot", None) or 0
@@ -533,26 +534,24 @@ def steady_rank(x):
     return slot if x.role in ("person", "face") else 1000 + slot
 
 
-def arrange(found, fresh, text, names):
+def arrange(found, numbered=()):
+    """The order a shot's pictures are numbered in: the order the shot's chain has numbered them in so far
+    (`numbered`, keys as in label_map, empty for a shot that starts fresh), then the pictures new to the chain in
+    steady_rank order. A person keeps the same picture numbers from shot to shot, their own picture and face sit
+    next to each other, and the prompt describes people in this order too (see in_picture_order), so H3 is never
+    left to match the first person it reads about to someone else's picture."""
     roles = {"place": 0, "person": 1, "face": 2, "item": 1, "logo": 3}
-    ordered = sorted(found, key=lambda x: (x.at, roles[x.role]))
-    if not fresh:
-        return sorted(found, key=lambda x: (steady_rank(x), roles[x.role]))
-    opening, _ = first_sentence(text)
-    faces = [x for x in ordered if x.role == "face"]
-    logos = [x for x in ordered if x.role == "logo"]
-    rest = [x for x in ordered if x.role not in ("face", "logo")]
-    lead = None
-    named = [x for x in rest if x.role in ("person", "item") and x.at < len(opening)]
-    if named:
-        lead = min(named, key=lambda x: x.at)
-    elif any(x.role == "place" for x in rest):
-        lead = next(x for x in rest if x.role == "place")
-    elif any(x.role == "person" for x in rest):
-        lead = next(x for x in rest if x.role == "person")
-    if lead is not None:
-        return faces + [x for x in rest if x is not lead] + logos + [lead]
-    return faces + rest + logos
+    first = {key: i for i, key in enumerate(numbered)}
+    return sorted(found, key=lambda x: (first.get((x.owner, x.role), len(first)), steady_rank(x), roles[x.role]))
+
+
+def in_picture_order(people, ordered):
+    """People in the order their pictures are numbered, those without a picture after them in the order given."""
+    first = {}
+    for number, x in enumerate(ordered):
+        if x.role in ("person", "face"):
+            first.setdefault(x.owner, number)
+    return sorted(people, key=lambda p: first.get(p, len(ordered)))
 
 
 def label_map(ordered):
@@ -621,11 +620,26 @@ def layer_lines(p, facts):
     return out + [hem_line(p, cover) for cover in hems]
 
 
+def picture_line(p, labels, own):
+    """Which pictures show p, said first in everything about p and with p's name each time, never 'her', so with two
+    women in a shot H3 cannot tie one's picture to the other. `own`: p's clothing comes from the prompt, not the
+    picture."""
+    full, face = labels.get((p, "person")), labels.get((p, "face"))
+    if not full:
+        return "%s's face matches %s." % (p.name, face) if face else ""
+    line = ("%s's face, hair and body look exactly like %s" if own else "%s looks exactly like %s") % (p.name, full)
+    if face:
+        line += ", and %s's face matches %s" % (p.name, face)
+    if own:
+        line += ", but %s's clothing follows this prompt, not the %s" % (p.name, "pictures" if face else "picture")
+    return line + "."
+
+
 def person_lines(present, labels, facts):
     out = []
     for p in present:
         start, end = facts.start[p], facts.end[p]
-        his = p.word("possessive")
+        out.append(picture_line(p, labels, own_clothes(p, facts)))
         description = story.dressed(p, start)
         if description:
             out.append(about(p.name, description))
@@ -636,19 +650,10 @@ def person_lines(present, labels, facts):
                 stay_off[0].endswith("s") and not stay_off[0].endswith("ss"))
             out.append("%s's %s %s off the whole shot." % (p.name, join(stay_off), "stay" if plural else "stays"))
         out += layer_lines(p, facts)
-        full, face = labels.get((p, "person")), labels.get((p, "face"))
-        if full and own_clothes(p, facts):
-            out.append("%s's face, hair and body look exactly like %s, but %s clothing follows this prompt, not the "
-                       "picture." % (p.name, full, his))
-            if face:
-                out.append("%s face matches %s." % (his.capitalize(), face))
-        elif full and face:
-            out.append("%s looks exactly like %s, and %s face matches %s." % (p.name, full, p.word("possessive"), face))
-        elif full:
-            out.append("%s looks exactly like %s." % (p.name, full))
-        elif face:
-            out.append("%s's face matches %s." % (p.name, face))
-    return out
+        sound = diaper_sound(p, facts)
+        if sound:
+            out.append(sound)
+    return [x for x in out if x]
 
 
 def item_lines(ordered, labels):
@@ -761,14 +766,15 @@ def speech_lines(facts, gagged, ids=None):
     return [EMPTY], [], []
 
 
-def compose(facts, scene, things, place_picture, opens_fresh, names=None):
+def compose(facts, scene, things, place_picture, opens_fresh, names=None, numbered=()):
+    """The prompt and pictures for one shot. `numbered` is the order the shot's chain has numbered pictures in so
+    far (see arrange); the result's `order` is this shot's, for the next shot of the chain."""
     names = names or story.name_forms(facts.present)
     text = facts.shot.text
-    found = gather(facts, things, place_picture, text, names)
-    ordered = arrange(found, opens_fresh, text, names)
+    ordered = arrange(gather(facts, things, place_picture), numbered)
     labels = label_map(ordered)
-    belt_label = next((labels[(x.owner, "item")] for x in ordered if x.role == "item"
-                       and ("chastity" in x.owner.name.lower() or x.owner.name.lower().endswith("belt"))), None)
+    people = in_picture_order(facts.present, ordered)
+    belt_label = next((labels[(x.owner, "item")] for x in ordered if x.role == "item" and is_belt(x.owner)), None)
     gagged = [p for p in facts.present if facts.start[p].gag and facts.end[p].gag]
     parts = []
     if scene:
@@ -777,8 +783,8 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None):
         parts.append("The place looks exactly like %s." % labels[(None, "place")])
     if facts.view in VIEWS:
         parts.append(VIEWS[facts.view])
-    parts += person_lines(facts.present, labels, facts)
-    parts += body_lines(facts.present, labels)
+    parts += person_lines(people, labels, facts)
+    parts += body_lines(people, labels)
     parts += item_lines(ordered, labels)
     parts += logo_lines(ordered, labels)
     parts += state_lines(facts, belt_label)
@@ -801,32 +807,27 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None):
     inside = ["%s inside %s" % (p.name, facts.end[p].inside or facts.start[p].inside) for p in facts.present
               if facts.start[p].inside or facts.end[p].inside]
     return Written(text=" ".join(x for x in parts if x), pictures=[x.image for x in ordered],
-                   names=picture_names(ordered), spoken=spoken, gagged=gagged, quiet=quiet, inside=inside)
+                   names=picture_names(ordered), spoken=spoken, gagged=gagged, quiet=quiet, inside=inside,
+                   order=[(x.owner, x.role) for x in ordered])
 
 
 def compose_inset(text, everyone):
-    reader = story.Names(everyone)
-    present = reader.named(text)
-    names = story.name_forms(everyone)
+    present = story.Names(everyone).named(text)
     found = []
     for p in present:
-        at = mention_at(text, names, p)
         if p.picture is not None:
-            found.append(Picture(p.picture, "person", p, at))
+            found.append(Picture(p.picture, "person", p))
         if p.face is not None:
-            found.append(Picture(p.face, "face", p, at))
-    ordered = arrange(found, True, text, names)
+            found.append(Picture(p.face, "face", p))
+    ordered = arrange(found)
     labels = label_map(ordered)
     parts = []
-    for p in present:
+    for p in in_picture_order(present, ordered):
+        parts.append(picture_line(p, labels, False))
         description = story.dressed(p, story.Status())
         if description:
             parts.append(about(p.name, description))
-        full, face = labels.get((p, "person")), labels.get((p, "face"))
-        if full:
-            parts.append("%s looks exactly like %s." % (p.name, full))
-        if face:
-            parts.append("%s's face matches %s." % (p.name, face))
+    parts = [x for x in parts if x]
     if ordered:
         parts.append(KEEP)
     parts = [story.keep_printed(x) for x in parts]
