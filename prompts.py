@@ -30,10 +30,6 @@ VIEWS = {
 REMOVAL_CUE = re.compile(r"\b(?:off|down|out\s+of|remov\w*|drops?|dropped|falls?|fell|slides?|slid|slips?|slipped|"
                          r"strips?|stripped|undress\w*|unbutton\w*|unzip\w*|peels?|peeled|shimm\w*|wiggl\w*|wriggl\w*|"
                          r"kicks?|kicked)\b", re.I)
-DIAPER = re.compile(r"\b(?:diapers?|diapered|nappy|nappies|pull-?ups?)\b", re.I)
-DIAPER_COLOUR = re.compile(r"\b(?:white|pink|blue|purple|lilac|lavender|yellow|green|red|black|grey|gray|clear|"
-                           r"transparent|printed|patterned|pastel|colou?red|cloth|with)\b", re.I)
-
 THIN = r"petite|slim|slender|skinny|thin|lean|slight|delicate|willowy|lithe|lanky|wiry"
 HEAVY = r"chubby|plump|heavyset|overweight|fat|stocky|thick|heavy|portly|pudgy|stout|bulky"
 SHAPED = r"curvy|curvaceous|hourglass|voluptuous"
@@ -50,9 +46,9 @@ BODY = re.compile(r"\b(?:%s|%s|%s|%s|%s|%s|%s)\b|%s|%s|%s" % (THIN, HEAVY, SHAPE
                                                             WEIGHT, MEASURES), re.I)
 NOT_BODY = re.compile(r"\b(?:hair|eyes?|eyebrows?|skin|face|nails?|lips|beard|moustache|mustache|freckles|tattoos?|"
                       r"glasses|makeup|smile|voice|wearing|wears|dressed|shirt|dress|jacket|coat|suit|jeans|skirt|boots|"
-                      r"shoes|uniform|years? old|age|shorts|pants|trousers|leggings|tights|stockings|socks|blouse|"
-                      r"sweater|hoodie|cardigan|bra|panties|underwear|lingerie|diaper|nappy|onesie|pajamas|pyjamas|"
-                      r"gown|robe|vest|corset|apron|heels|sneakers|sandals|gloves|hat|cap|scarf|clothes|clothing|"
+                       r"shoes|uniform|years? old|age|shorts|pants|trousers|leggings|tights|stockings|socks|blouse|"
+                       r"sweater|hoodie|cardigan|bra|panties|underwear|lingerie|onesie|pajamas|pyjamas|"
+                       r"gown|robe|vest|corset|apron|heels|sneakers|sandals|gloves|hat|cap|scarf|clothes|clothing|"
                       r"outfit)\b", re.I)
 ON_A_PART = re.compile(r"\b(?:%s|%s|%s|%s|%s)\s+(?:[a-z-]+\s+)?(?:%s)\b" % (THIN, HEAVY, SHAPED, FIT, SIZES, PARTS), re.I)
 SMALL = re.compile(r"\b(?:petite|tiny|slight|short|little|small\s+(?:frame|build|body|stature))\b", re.I)
@@ -232,30 +228,6 @@ def belt_lines(facts, belt_label):
     return out
 
 
-def diaper_look(p, thing, pictured):
-    """What a diaper looks like, spelled out, so the video model draws a diaper and not a thong or briefs: full cover
-    of the crotch and bottom, wide padded panels front and back, leg cuffs, fastenings, thick and puffy. The
-    person's own words (colour, print, cloth, pull-up) are kept."""
-    his, she = p.word("possessive"), p.word("subject")
-    m = DIAPER.search(thing)
-    word = m.group(0).lower()
-    pull, cloth = word.startswith("pull"), bool(re.search(r"\bcloth\b", thing, re.I))
-    if pictured:
-        kind = "diaper"
-    else:
-        pre = re.sub(r"^(?:(?:a|an|the|her|his|their|some|wearing|wears|in|with)\b\s*)+", "", thing[:m.start()].strip(),
-                     flags=re.I)
-        pre = re.sub(r"\b(?:thick|thicker|puffy|bulky|padded)\b,?\s*", "", pre, flags=re.I).strip(" ,")
-        base = "pull-up diaper" if pull else ("diaper" if cloth else "disposable diaper")
-        colour = "" if DIAPER_COLOUR.search(thing) else "white "
-        kind = " ".join(x for x in (pre, colour + base, thing[m.end():].strip(" ,")) if x)
-    fasten = ("an elastic waistband all the way around %s waist" % his if pull
-              else "pins or snaps at each hip" if cloth else "wide fastening tabs at each hip")
-    return ("%s's diaper is unmistakably a diaper: a thick, puffy %s that covers %s whole crotch and bottom, with a "
-            "wide padded front panel reaching up to just below %s navel, a wide padded back panel that covers both of "
-            "%s buttocks completely, snug padded leg cuffs around the tops of %s thighs and %s; it bulges between %s "
-            "legs and crinkles as %s moves." % (p.name, kind, his, his, his, his, fasten, his, she))
-
 
 def chain_look(p, pictured):
     """What a crotch chain is, spelled out: worn under clothing, locked on, only described where it shows."""
@@ -266,77 +238,6 @@ def chain_look(p, pictured):
             "back of the waist chain, where a padlock secures it so it cannot be removed; it stays locked on the whole "
             "time." % (p.name, shaped, his, his, his))
 
-
-def diaper_lines(facts, ordered):
-    """The look of every diaper or crotch chain that shows in this shot: worn openly, or shown when the clothes over
-    it come off."""
-    out = []
-    for p in facts.present:
-        start, end = facts.start[p], facts.end[p]
-        found = ([l.thing for l in story.revealed(p, start, end)] + [l.thing for l in story.shown_layers(p, start)]
-                 + [l.thing for l in story.shown_layers(p, end)] + [l.thing for l, _ in peeking(p, facts)])
-        showing = [t for t in dict.fromkeys(found) if story.thing_worn(t, start) or story.thing_worn(t, end)]
-        nappies = [t for t in showing if DIAPER.search(t)]
-        if nappies:
-            pictured = any(x.role == "item" and DIAPER.search(x.owner.name) and x.owner.owner in (None, p)
-                           for x in ordered)
-            out.append(diaper_look(p, nappies[0], pictured))
-        if any(story.CROTCH_CHAIN.search(t) for t in showing):
-            pictured = any(x.role == "item" and story.CROTCH_CHAIN.search(x.owner.name)
-                           and x.owner.owner in (None, p) for x in ordered)
-            out.append(chain_look(p, pictured))
-    return out
-
-
-def reveal_inline(action, facts):
-    """Put what shows underneath into the very sentence where the clothes come off ('Mia takes off her shorts,
-    revealing the diaper she is wearing underneath, which stays on her'), since the action sentence is what the
-    video model follows most closely; a bare 'takes off her shorts' reads as baring herself."""
-    reveals = [(p, l) for p in facts.present for l in story.revealed(p, facts.start[p], facts.end[p])
-               if "chastity" not in l.noun()]
-    if not reveals:
-        return action
-    plain = story.masked(action)
-    spans = story.sentences(action)
-    placed = {}
-    for p, layer in reveals:
-        covers = [w for w in [layer.garment] + story.cover_words(layer.cover) if w]
-        at = None
-        for i, (a, b) in enumerate(spans):
-            part = plain[a:b]
-            if REMOVAL_CUE.search(part) and any(re.search(r"\b%s\b" % re.escape(c), part, re.I) for c in covers):
-                at = i
-                break
-        placed.setdefault(at, []).append((p, layer))
-    for at in sorted((k for k in placed if k is not None), reverse=True):
-        a, b = spans[at]
-        end = len(action[:b].rstrip())
-        stop = end - 1 if action[end - 1:end] in ".!?" else end
-        action = action[:stop] + revealing(placed[at]) + action[stop:]
-    if None in placed:
-        action = action.rstrip() + " " + shows_now(placed[None])
-    return action
-
-
-def shows_now(found):
-    """What shows once the clothes are off, when no sentence names the garment coming off ('Mia strips naked.')."""
-    if len(found) == 1:
-        p, layer = found[0]
-        noun = layer.noun()
-        many = noun.endswith("s") and not noun.endswith("ss")
-        return "%s's %s now %s and %s on %s." % (p.name, noun, "show" if many else "shows",
-                                                  "stay" if many else "stays", p.word("object"))
-    return "%s now show and stay on them." % join("%s's %s" % (p.name, l.noun()) for p, l in found)
-
-
-def revealing(found):
-    if len(found) == 1:
-        p, layer = found[0]
-        noun = layer.noun()
-        many = noun.endswith("s") and not noun.endswith("ss")
-        return ", revealing the %s %s is wearing underneath, which %s on %s" % (
-            noun, p.word("subject"), "stay" if many else "stays", p.word("object"))
-    return ", revealing %s underneath, which stay on them" % join("%s's %s" % (p.name, l.noun()) for p, l in found)
 
 
 def printed_lines(texts):
@@ -383,9 +284,9 @@ def kept(start, end, key):
     return bool(getattr(end, keys[key]))
 
 
-POSE_WORDS = {"sitting": "seated", "standing": "standing", "lying": "lying", "kneeling": "kneeling"}
+POSE_WORDS = {"sitting": "seated", "standing": "standing", "lying": "lying", "kneeling": "kneeling", "bent over": "bent over"}
 POSE_HOLD = {"sitting": "does not stand up", "standing": "does not sit or lie down", "lying": "does not get up",
-             "kneeling": "does not get up"}
+             "kneeling": "does not get up", "bent over": "does not stand up"}
 
 
 def pose_words(pose):
@@ -464,7 +365,10 @@ def gather(facts, things, place_picture, text, names):
             found.append(Picture(p.picture, "person", p, at))
         if p.face is not None:
             found.append(Picture(p.face, "face", p, at))
+    seen_on = {p: seen_layers(p, facts) for p in facts.present}
     items = list(facts.items)
+    items += [t for t in things if t.owner in seen_on and not t.logo and t not in items
+              and any(names_garment(l, t.name.split()[-1]) for l in seen_on[t.owner])]
     belted = [p for p in facts.present if facts.start[p].belt or facts.end[p].belt]
     showing = [p for p in belted if (facts.start[p].belt and not story.belt_cover(p, facts.start[p]))
                or (facts.end[p].belt and not story.belt_cover(p, facts.end[p]))]
@@ -472,12 +376,11 @@ def gather(facts, things, place_picture, text, names):
         items += [t for t in things if is_belt(t)]
     hidden = {}
     for p in facts.present:
-        still = {l.thing for l in story.hidden_under(p, facts.end[p])}
+        still = {l.thing for l in story.hidden_under(p, facts.end[p])} - {l.thing for l in seen_on[p]}
         hidden[p] = {l.noun() for l in story.hidden_under(p, facts.start[p]) if l.thing in still}
     seen = set()
     for t in things:
-        if t.logo and t.picture is not None and t.owner in facts.present and (
-                logo_shows(t, facts.start[t.owner]) or logo_shows(t, facts.end[t.owner])):
+        if t.logo and t.picture is not None and t.owner in facts.present and logo_shows(t, facts):
             seen.add(id(t))
             found.append(Picture(t.picture, "logo", t, mention_at(text, names, t.owner)))
     for t in items:
@@ -493,22 +396,123 @@ def gather(facts, things, place_picture, text, names):
     return found
 
 
-def logo_shows(t, status):
-    """A logo is on screen while its owner still wears the garment it is printed on."""
-    return bool(re.search(r"\b%ss?\b" % re.escape(t.holder()), story.dressed(t.owner, status), re.I))
+SKIRT_COVER = re.compile(r"\b(?:skirt|miniskirt|kilt)\b", re.I)
+
+
+def hem_line(p, cover):
+    """A skirt or dress with underwear hidden under it, said so the video model keeps it a skirt with the hem down:
+    one open piece of fabric hanging around both legs. Saying what it covers (hips, thighs) reads as shorts."""
+    what = "hangs" if SKIRT_COVER.search(cover) else "has a skirt that hangs"
+    return ("%s's %s %s from %s waist as one open piece of fabric around both legs together; its hem sits at "
+            "mid-thigh or lower and stays down through every movement." % (p.name, cover, what,
+                                                                           p.word("possessive")))
+
+
+COLOR = re.compile(r"\b(?:white|black|pink|red|blue|green|yellow|purple|orange|gr[ae]y|brown|beige|cream|ivory|navy|"
+                   r"teal|turquoise|lilac|lavender|violet|gold(?:en)?|silver|tan|peach|mint|maroon|burgundy|khaki|"
+                   r"olive|coral|magenta|cyan|clear|transparent)\b", re.I)
+REVEAL = {
+    "lift": "Once %(name)s's %(cover)s is lifted, the %(noun)s underneath %(is)s in plain view.",
+    "show": "To show %(it)s, %(name)s lifts the hem of %(his)s %(cover)s and the %(noun)s underneath %(is)s in plain view.",
+    "bend": "As %(name)s bends over, %(his)s %(cover)s rides up and the %(noun)s underneath %(is)s in plain view.",
+    "peek": "The %(noun)s %(peeks)s out below the hem of %(name)s's %(cover)s.",
+}
+
+
+def color_of(p, garment):
+    """The color a garment is given, in its own words ('pink sundress') or in p's description ('pink pleated
+    skirt'), or ''."""
+    near = r"(?:(?!(?:and|with|over|under)\b)[\w-]+\s+){0,3}%s\b" % re.escape(garment.split()[-1])
+    for text in (garment, p.description or ""):
+        m = re.search(near, text, re.I)
+        color = COLOR.search(m.group(0)) if m else None
+        if color:
+            return color.group(0).lower()
+    return ""
+
+
+def diaper_look(p, layer, over=""):
+    """The look of a diaper, for a shot that shows one. Asked only for 'a diaper', a video model draws panties in the
+    color of the skirt over it, or shorts; so it gets the shape, and a color (white unless the description gives one)
+    set against that of the garment `over` it."""
+    if not story.DIAPER.search(layer.thing):
+        return ""
+    her = p.word("possessive")
+    color = color_of(p, layer.thing) or "white"
+    cloth = re.search(r"\bcloth\b", layer.thing, re.I)
+    line = (" It is a %s, wrapped snugly around %s hips and between %s legs, thickly padded and puffy at the crotch and "
+            "seat, with high-cut leg openings at the very tops of %s thighs, %s." % (
+                ("thick %s cloth diaper" if cloth else "bulky %s disposable diaper with a crinkly plastic cover") % color,
+                her, her, her, "pinned at each hip" if cloth else "a wide tab taped across each hip"))
+    shade = color_of(p, over) if over else ""
+    if shade and shade != color:
+        line += " Its %s stands out against %s %s %s." % (color, her, shade, over.split()[-1])
+    return line
+
+
+def peek_line(p, layer, how):
+    """A layer this shot shows under p's skirt or dress: what it is, and how it comes into view."""
+    his, noun = p.word("possessive"), layer.noun()
+    plural = noun.endswith("s") and not noun.endswith("ss")
+    words = {"name": p.name, "his": his, "cover": layer.cover, "noun": noun, "is": "are" if plural else "is",
+             "it": "them" if plural else "it", "peeks": "peek" if plural else "peeks"}
+    return "Under %s %s, %s wears %s.%s %s" % (his, layer.cover, p.name, layer.thing,
+                                               diaper_look(p, layer, layer.cover), REVEAL[how] % words)
+
+
+def own_clothes(p, facts):
+    """Does p's clothing come from this prompt rather than p's picture? Yes once the outfit changes, and while p has
+    underwear on under other clothes, which a picture of p in it would otherwise put back on screen."""
+    start, end = facts.start[p], facts.end[p]
+    return (story.outfit_changed(start) or story.outfit_changed(end)
+            or any(l.underwear for s in (start, end) for l in story.hidden_under(p, s)))
+
+
+def names_garment(layer, word):
+    """Is this layer the garment `word` ('diaper', 'panties', 'dresses') names?"""
+    word = word.lower()
+    stem = word[:-1] if word.endswith("s") and not word.endswith("ss") else word
+    return bool(re.search(r"\b%s(?:e?s)?\b" % re.escape(stem), layer.thing, re.I))
+
+
+def peeks(p, facts):
+    """p's layers that this shot shows under a skirt or dress, as (layer, how); see story.peeked."""
+    return story.peeked(p, facts.start[p], facts.shot.text, facts.present)
+
+
+def seen_layers(p, facts):
+    """p's layers under clothes that are on screen in this shot: shown under the skirt, uncovered in this shot, or
+    uncovered earlier and still on."""
+    start, end = facts.start[p], facts.end[p]
+    return ([l for l, _ in peeks(p, facts)] + story.revealed(p, start, end) + story.bared(p, start)
+            + story.bared(p, end))
+
+
+def logo_shows(t, facts):
+    """A logo shows while the garment it is printed on does. On a layer under other clothes that is only where the
+    shot shows the layer: a logo picture sent to H3 at any other time lands on the clothes on top."""
+    p, holder = t.owner, t.holder()
+    states = (facts.start[p], facts.end[p])
+    if any(names_garment(l, holder) for l in seen_layers(p, facts)):
+        return True
+    if any(names_garment(l, holder) for s in states for l in story.hidden_under(p, s)):
+        return False
+    return any(re.search(r"\b%ss?\b" % re.escape(holder), story.dressed(p, s), re.I) for s in states)
 
 
 def logo_lines(ordered, labels):
+    """How each logo looks and where it sits. Only logos whose garment shows in the shot get here (see logo_shows)."""
     out = []
     for x in ordered:
         if x.role != "logo":
             continue
         t = x.owner
         picture = labels[(t, "logo")]
+        only = " alone" if story.UNDERWEAR_WORD.search(t.holder()) else ""
         out.append("The logo on the %s of %s's %s looks exactly like %s, with the same shapes, colors and lettering, "
-                   "printed flat on the %s and moving with it; %s shows only this logo, never the whole %s or "
+                   "printed flat on the %s%s and moving with it; %s shows only this logo, never the whole %s or "
                    "anything else in the scene." % (t.where or "front", t.owner.name, t.garment, picture, t.holder(),
-                                                    picture, t.holder()))
+                                                     only, picture, t.holder()))
     return out
 
 
@@ -584,26 +588,37 @@ def about(name, description):
     return "%s is %s." % (name, text)
 
 
-def peeking(p, facts):
-    """Layers under a skirt or dress that this shot shows with the skirt or dress still on (story.peeked), the
-    chastity belt aside (it has its own wording). When someone else here also has something covered, the layer has to
-    be named as hers (story.peeked)."""
-    rivals = tuple(q.name for q in facts.present if q is not p and story.hidden_under(q, facts.end[q]))
-    return [(l, how) for l, how in story.peeked(p, facts.end[p], facts.shot.text, rivals) if "chastity" not in l.noun()]
-
-
-def peek_words(p, layer, how):
-    """How a layer under a skirt or dress shows while the skirt or dress stays on: beneath its hem as it rides up when
-    she bends over, or where it is lifted."""
-    his, she = p.word("possessive"), p.word("subject")
-    noun, cover = layer.noun(), story.bare_cover(layer.cover)
-    keep = "%s keeps %s %s on over %s %s the whole shot, and the %s stays on %s" % (
-        p.name, his, cover, his, noun, noun, p.word("object"))
-    shows = {"bend": "as %s bends over, the %s rides up at the back and the %s shows clearly beneath its hem"
-                     % (she, cover, noun),
-             "lift": "where the %s is lifted, the %s shows clearly beneath it" % (cover, noun)
-             }.get(how, "the %s shows clearly beneath the hem of %s %s" % (noun, his, cover))
-    return "%s; %s." % (keep, shows)
+def layer_lines(p, facts):
+    """What the shot says about what p wears under p's clothes. Underwear is named only where the shot shows it:
+    covered, it goes unnamed, because a video model draws what a prompt names, and a skirt or dress over it hangs
+    with its hem down instead. Anything else hidden under clothes is said to stay hidden."""
+    start, end = facts.start[p], facts.end[p]
+    his = p.word("possessive")
+    out = ["%s wears %s under %s %s; when the %s %s off, the %s shows and stays on %s.%s" % (
+        p.name, l.thing, his, l.cover, l.garment, "come" if l.plural() else "comes", l.noun(), p.word("object"),
+        diaper_look(p, l)) for l in story.revealed(p, start, end) if "chastity" not in l.noun()]
+    still_shown = {l.thing for l in story.shown_layers(p, end)}
+    out += ["%s keeps the %s on the whole shot." % (p.name, l.noun()) for l in story.shown_layers(p, start)
+            if not l.underwear and l.thing in still_shown]
+    still_bare = {l.thing for l in story.bared(p, end)}
+    out += ["%s wears %s in plain view the whole shot.%s" % (p.name, l.thing, diaper_look(p, l))
+            for l in story.bared(p, start) if l.thing in still_bare]
+    still = {l.thing for l in story.hidden_under(p, end)}
+    hidden = [l for l in story.hidden_under(p, start) if l.thing in still and l.cover]
+    shown = {l.thing: how for l, how in peeks(p, facts)}
+    action = story.masked(facts.shot.text)
+    for layer in hidden:
+        if layer.thing in shown:
+            out.append(peek_line(p, layer, shown[layer.thing]))
+        elif not layer.underwear:
+            named = re.search(r"\b%ss?\b" % re.escape(layer.noun()), action, re.I)
+            out.append("The %s stays %shidden under %s's %s for the whole shot; the %s is thick and opaque and nothing "
+                       "shows through, not even the outline or color." % (layer.noun(), "completely " if named else "",
+                                                                         p.name, layer.cover, layer.cover))
+    lifted = {l.cover for l in hidden if l.thing in shown}
+    hems = dict.fromkeys(l.cover for l in hidden if l.underwear and l.thing not in shown and l.cover not in lifted
+                         and story.OPEN_COVER.search(l.cover))
+    return out + [hem_line(p, cover) for cover in hems]
 
 
 def person_lines(present, labels, facts):
@@ -614,34 +629,15 @@ def person_lines(present, labels, facts):
         description = story.dressed(p, start)
         if description:
             out.append(about(p.name, description))
-        for layer in story.revealed(p, start, end):
-            if "chastity" in layer.noun():
-                continue
-            out.append("%s wears %s under %s %s; when the %s %s off, the %s shows and stays on %s." % (
-                p.name, layer.thing, his, layer.cover, layer.garment, "come" if layer.plural() else "comes",
-                layer.noun(), p.word("object")))
-        still_shown = {l.thing for l in story.shown_layers(p, end)}
-        for layer in story.shown_layers(p, start):
-            if layer.thing in still_shown and "chastity" not in layer.noun():
-                out.append("%s keeps the %s on the whole shot." % (p.name, layer.noun()))
         still_off = story.off_garments(p, end)
         stay_off = [w for w in story.off_garments(p, start) if w in still_off]
         if stay_off:
             plural = len(stay_off) > 1 or stay_off[0] in ("clothes", "clothing") or (
                 stay_off[0].endswith("s") and not stay_off[0].endswith("ss"))
             out.append("%s's %s %s off the whole shot." % (p.name, join(stay_off), "stay" if plural else "stays"))
-        action = story.masked(facts.shot.text)
-        still = {l.thing for l in story.hidden_under(p, end)}
-        peeks = {l.thing: how for l, how in peeking(p, facts)}
-        for layer in story.hidden_under(p, start):
-            if layer.thing in still and layer.thing in peeks and layer.cover:
-                out.append(peek_words(p, layer, peeks[layer.thing]))
-                continue
-            if layer.thing in still and layer.cover and re.search(r"\b%ss?\b" % re.escape(layer.noun()), action, re.I):
-                out.append("The %s stays completely hidden under %s's %s for the whole shot; no part of it shows." % (
-                    layer.noun(), p.name, layer.cover))
+        out += layer_lines(p, facts)
         full, face = labels.get((p, "person")), labels.get((p, "face"))
-        if full and (story.outfit_changed(start) or story.outfit_changed(end)):
+        if full and own_clothes(p, facts):
             out.append("%s's face, hair and body look exactly like %s, but %s clothing follows this prompt, not the "
                        "picture." % (p.name, full, his))
             if face:
@@ -787,17 +783,15 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None):
     parts += logo_lines(ordered, labels)
     parts += state_lines(facts, belt_label)
     parts += belt_lines(facts, belt_label)
-    parts += diaper_lines(facts, ordered)
     parts += facts.moves
     if ordered:
         parts.append(KEEP)
-        if any(labels.get((p, "person")) and (story.outfit_changed(facts.start[p]) or story.outfit_changed(facts.end[p]))
-               for p in facts.present):
+        if any(labels.get((p, "person")) and own_clothes(p, facts) for p in facts.present):
             parts.append(CLOTHES_EXCEPTION)
     parts = [story.keep_printed(x) for x in parts]
     aloud = sorted((l for l in facts.lines if not l.muffled and not l.sound), key=lambda l: l.start)
     ids = speaker_ids(aloud)
-    action = reveal_inline(story.unquote_written(speech_marks(text, facts.lines)), facts)
+    action = story.unquote_written(speech_marks(text, facts.lines))
     action = tag_speakers(action, aloud, ids, names)
     parts += printed_lines([w for x in parts + [action] for w in story.printed_words(x)])
     parts.append(OPENS + action if opens_fresh else action)

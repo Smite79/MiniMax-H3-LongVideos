@@ -13,7 +13,8 @@ PERSON_WORD = re.compile(r"\b(?:woman|women|man|men|girl|boy|lady|guy|person|she
 THING = re.compile(
     r"\b(?:hat|cap|helmet|hood|mask|veil|crown|tiara|necklace|pendant|locket|bracelet|ring|earrings?|watch|glasses|"
     r"sunglasses|scarf|tie|jacket|coat|blazer|vest|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|gown|robe|sweater|hoodie|cardigan|"
-    r"uniform|suit|pants|trousers|jeans|shorts|leggings|stockings|tights|lingerie|bra|panties|corset|bodysuit|swimsuit|"
+    r"uniform|suit|pants|trousers|jeans|shorts|leggings|stockings|tights|lingerie|bra|panties|diaper|nappy|nappie|"
+    r"corset|bodysuit|swimsuit|"
     r"bikini|apron|boots?|shoes?|heels|sneakers|sandals|slippers|gloves?|belt|bag|handbag|purse|backpack|briefcase|"
     r"suitcase|wallet|phone|laptop|camera|book|notebook|letter|envelope|map|keys?|knife|dagger|sword|axe|gun|pistol|"
     r"revolver|rifle|shotgun|umbrella|cane|stick|staff|wand|bottle|glass|cup|mug|box|chest|crate|cage|kennel|car|truck|"
@@ -185,13 +186,13 @@ DRESS =re.compile(r"\b(?:gets dressed|got dressed|dresses|puts (?:her|his|their)
                    r"their) clothes (?:back )?on)\b", re.I)
 CLOTHING = (r"(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|sweater|hoodie|cardigan|top|tank top|pants|trousers|"
             r"jeans|shorts|bra|panties|underwear|lingerie|stockings|tights|socks|shoes|boots|heels|sneakers|hat|cap|"
-            r"glasses|sunglasses|robe|gown|vest|tie|scarf|gloves|corset|uniform|suit|apron|mask|diaper|nappy|knickers|"
+             r"glasses|sunglasses|robe|gown|vest|tie|scarf|gloves|corset|uniform|suit|apron|mask|knickers|"
             r"thong|briefs|boxers|crotch chain|crotch-chain)")
 WORN = CLOTHING + r"(?:e?s)?"
 CLOTHING_NAMES = set(CLOTHING[3:-1].split("|"))
 GARMENT = re.compile(r"\b(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|sundress|minidress|skirt|miniskirt|sweater|hoodie|cardigan|top|pants|"
                      r"trousers|jeans|shorts|bra|panties|underwear|lingerie|stockings|tights|socks|robe|gown|vest|"
-                     r"corset|uniform|suit|apron|diaper|nappy|clothes|clothing|outfit|wearing|wears|dressed in)\b", re.I)
+                      r"corset|uniform|suit|apron|clothes|clothing|outfit|wearing|wears|dressed in)\b", re.I)
 COVERING = (r"(?:%s|clothes|clothing|outfit|leggings|sweatpants|joggers|pajamas|pyjamas|onesie|overalls|dungarees|"
             r"romper|jumpsuit|nightgown|nightie|leotard|kilt)" % CLOTHING)
 COVER_WORD = re.compile(r"\b%s\b" % COVERING, re.I)
@@ -204,16 +205,16 @@ LOGO_HOLDER = re.compile(r"\b(?:jacket|coat|blazer|shirt|t-shirt|blouse|dress|su
                          r"socks|shoes|boots|heels|sneakers|hat|cap|beanie|helmet|hood|robe|gown|vest|tie|scarf|gloves|"
                          r"corset|uniform|suit|apron|mask|knickers|thong|briefs|boxers|jersey|tee|polo|leggings|"
                          r"sweatpants|joggers|jumpsuit|bodysuit|leotard|swimsuit|bikini|pajamas|pyjamas|overalls|bag|"
-                         r"handbag|backpack|purse|tote|diapers?|nappy|nappies|pull-?ups?)\b", re.I)
+                          r"handbag|backpack|purse|tote|diapers?|napp(?:y|ies)|undies|thongs|g-strings|boyshorts|hipsters|"
+                          r"bikini[- ]?briefs|tangas|microkini[- ]?briefs|cheekies|string[- ]?panties|cheeky[- ]?briefs)"
+                         r"\b", re.I)
 LOGO_WHERE = re.compile(r"\bon\s+(?:the\s+|its\s+|her\s+|his\s+|their\s+)?((?:left\s+|right\s+|upper\s+|lower\s+)?"
                         r"(?:front|back|chest|breast|sleeve|arm|shoulder|pocket|hood|collar|waistband|seat|leg|hip|"
                         r"thigh|brim|side))\b", re.I)
 PICTURE_FROM = re.compile(r"\b(?:as\s+)?(?:shown\s+|seen\s+|pictured\s+)?(?:from|of|in|like|matching)\s+"
                           r"(?=[<\[(]\s*picture|picture_\d|picture\s*#?\s*\d)", re.I)
-UNDERWEAR = (r"(?:chastity[- ]belts?|crotch[- ]?chains?|diapers?|nappy|nappies|pull-?ups|panties|knickers|underwear|briefs|boxer shorts|"
-             r"boxers|thongs?|g-strings?)")
-UNDERWEAR_WORD = re.compile(r"\b%s\b|\bdiapered\b" % UNDERWEAR, re.I)
-DIAPERED = re.compile(r"\bdiapered\b\s*", re.I)
+UNDERWEAR = (r"(?:chastity[- ]belts?|crotch[- ]?chains?|diapers?|napp(?:y|ies)|briefs?|panties|knickers|undies|thongs|g-strings|boyshorts|hipsters|bikini[- ]?briefs|tangas|G-strings|microkini[- ]?briefs|cheekies|string[- ]?panties|cheeky[- ]?briefs|bras?|lingerie|stockings|tights|boxers|underwear)")
+UNDERWEAR_WORD = re.compile(r"\b%s\b" % UNDERWEAR, re.I)
 LOWER_COVER = re.compile(r"^(?:shorts|pants|trousers|jeans|skirt|miniskirt|dress|sundress|minidress|gown|leggings|sweatpants|joggers|"
                          r"overalls|dungarees|romper|jumpsuit|onesie|pajamas|pyjamas|robe|nightgown|nightie|kilt|uniform|"
                          r"suit|bodysuit|leotard|swimsuit|clothes|clothing|outfit)$", re.I)
@@ -257,11 +258,11 @@ GARMENT_WORD = re.compile(r"\b%s\b" % WORN, re.I)
 STRIPPABLE = ("jacket", "coat", "blazer", "shirt", "t-shirt", "blouse", "dress", "sundress", "minidress", "skirt", "miniskirt", "sweater", "hoodie", "cardigan",
               "top", "tank top", "pants", "trousers", "jeans", "shorts", "bra", "panties", "underwear", "lingerie",
               "stockings", "tights", "socks", "shoes", "boots", "heels", "sneakers", "hat", "cap", "robe", "gown", "vest",
-              "tie", "scarf", "gloves", "corset", "uniform", "suit", "apron", "diaper", "nappy", "knickers", "thong",
+               "tie", "scarf", "gloves", "corset", "uniform", "suit", "apron", "knickers", "thong",
               "briefs", "boxers", "clothes", "clothing", "outfit", "leggings", "sweatpants", "joggers", "pajamas",
               "pyjamas", "onesie", "overalls", "dungarees", "romper", "jumpsuit", "nightgown", "nightie", "leotard", "kilt")
 DOWN_GARMENT = (r"(?:shorts|pants|trousers|jeans|leggings|panties|underwear|knickers|briefs|boxers|tights|stockings|"
-                r"diaper|nappy|sweatpants|joggers|thong)")
+                 r"sweatpants|joggers|thong)")
 OFF_ADVERB = r"(?:all the way\s+|right\s+|straight\s+|slowly\s+|quickly\s+)?"
 OFF_VERBS = (r"(?:takes?|took|taking|pulls?|pulled|pulling|slides?|slid|sliding|slips?|slipped|slipping|tugs?|tugged|"
              r"kicks?|kicked|peels?|peeled|strips?|stripped|stripping|pushes?|pushed|shoves?|shoved|wriggles?|wriggled|"
@@ -364,6 +365,8 @@ POSES = [(kind, action, re.compile(pattern, re.I)) for kind, action, pattern in 
     ("lying", False, r"\b(?:lies|lying)\b(?!\s+(?:to|about)\b)|\blay\s+(?=(?:on|in|across|beside|next|back|curled|"
                      r"flat|still|asleep)\b)"),
     ("kneeling", False, r"\b(?:kneels?|knelt|kneeling)\b|\bon\s+%s\s+knees\b" % POSE_OWN),
+    ("bent over", True, r"\bbend(?:s|ing)?\s+over\b"),
+    ("bent over", False, r"\bbent\s+over\b"),
     ("standing", True, r"\b(?:walks?|walked|walking|runs?|ran|running|crosses|crossed|paces|paced|pacing|wanders?|"
                        r"wandered|strolls?|strolled|marches|marched|dances|danced|dancing|enters|entered|leaves|"
                        r"approaches|approached)\b(?!\s+(?:her|his|their)\s+(?:fingers|hands?)\b)|\b(?:heads?|headed|"
@@ -373,7 +376,7 @@ POSES = [(kind, action, re.compile(pattern, re.I)) for kind, action, pattern in 
 POSE_SUBJECT_GAP = re.compile(r"^(?:'s)?\s*(?:(?:\w+ly|is|are|was|were|remains?|remained|stays?|stayed|keeps?|kept|"
                               r"still|now|then|also|both|all|together|just|already|again|soon|finally|who|each|"
                               r"slowly|quietly)\s+)*$", re.I)
-POSE_MOVES_INTO = re.compile(r"^(?:sits?|stands?|lies|kneels?|sat|stood|knelt|lay)$", re.I)
+POSE_MOVES_INTO = re.compile(r"^(?:sits?|stands?|lies|kneels?|sat|stood|knelt|lay|bends?\s+over)$", re.I)
 POSE_LEAD_ONLY = re.compile(r"^\s*(?:(?:\w+ly|who|then|now|also|still|both|all|together|just|soon|finally|is|are|"
                             r"was|were|remains?|stays?)\s+)*$", re.I)
 LOOK_IN = re.compile(r"\b(?:looks?|looking|looked|peers?|peering|peered|stares?|staring|stared|gazes?|gazing|glances?|"
@@ -640,11 +643,34 @@ def garment_label(piece, holder):
     return " ".join(words + [m.group(2)]).lower()
 
 
+ON_GARMENT = re.compile(r"^\s*(?:(?:is|are|printed|stitched|embroidered|sewn|placed|sits?|right|also)\s+)*"
+                        r"(?:on|onto|across)\s+(?:the\s+)?(?:(?:(?:left|right|upper|lower)\s+)?(?:front|back|side|seat|"
+                        r"waistband|chest|sleeve|leg|hip)\s+of\s+)?(?:(?:the|her|his|their|its|a|an|[\w-]+['’]s)\s+)?"
+                        r"(?:[\w-]+\s+){0,2}$", re.I)
+GARMENT_TAGGED = re.compile(r"(?:%s)\s*$" % LOGO_HOLDER.pattern, re.I)
+
+
+def logo_holder(piece):
+    """The garment a logo in this piece of a description is on: the one it is said to be on ('the logo on her
+    diaper', 'printed on the front of Mia's diaper') unless that is part of the garment before it (the hood of a
+    hoodie), else the nearest one before it ('pink skirt over a white diaper with the logo' is the diaper's), else
+    the first one named."""
+    holders = list(LOGO_HOLDER.finditer(piece))
+    logo = LOGO.search(piece)
+    if not holders or logo is None:
+        return holders[0] if holders else None
+    before = [h for h in holders if h.end() <= logo.start()]
+    said_on = [h for h in holders if h.start() >= logo.end() and ON_GARMENT.match(piece[logo.end():h.start()])]
+    if said_on and not (before and said_on[0].group(0).lower() in before[-1].group(0).lower()):
+        return said_on[0]
+    return before[-1] if before else holders[0]
+
+
 def logo_in(piece, item_name_=""):
     """A picture tag's piece of a description that puts a logo on a garment: (garment, where on it), or None."""
     if not LOGO.search(piece):
         return None
-    holder = LOGO_HOLDER.search(piece) or LOGO_HOLDER.search(item_name_)
+    holder = logo_holder(piece) or LOGO_HOLDER.search(item_name_)
     if holder is None:
         return None
     where = LOGO_WHERE.search(piece)
@@ -669,7 +695,8 @@ def parse_entry(chunk):
         b = rest.find(",", t.end())
         piece = tidy(MEMORY_TAG.sub(" ", rest[a:b if b >= 0 else len(rest)]))
         number = tag_number(t)
-        on = logo_in(piece, name if item else "")
+        lead = MEMORY_TAG.sub(" ", rest[a:t.start()])
+        on = None if GARMENT_TAGGED.search(lead) else logo_in(piece, name if item else "")
         if on is not None:
             if on[0]:
                 logos.append((piece, number) + on)
@@ -735,7 +762,8 @@ def gender_of(description):
 def wearers_of(t, everyone, things):
     """Who a logo on its own character memory line ('logo: <picture 3>', 'the logo: printed on Mia's hoodie') is
     on, as (person, garment, where on it): the person it names, else everyone whose description puts a logo on a
-    garment (the garment it names, if it names one) and has no logo picture there yet."""
+    garment (the garment it names, if it names one) and has no logo picture there yet. Of several such garments,
+    underwear comes first, then description order."""
     text = "%s %s" % (t.name, t.description)
     named = [p for p in everyone if re.search(r"\b%s\b" % re.escape(p.name.split()[0]), text)]
 
@@ -743,10 +771,10 @@ def wearers_of(t, everyone, things):
         return any(x.logo and x.owner is p and x.holder() == holder for x in things)
 
     def place(p):
-        for piece in p.description.split(","):
-            on = logo_in(piece.strip())
-            if on and on[0] and (not t.garment or t.holder() in on[0]) and not has_one(p, on[0].split()[-1]):
-                return on
+        found = [on for on in (logo_in(piece.strip()) for piece in p.description.split(","))
+                 if on and on[0] and (not t.garment or t.holder() in on[0]) and not has_one(p, on[0].split()[-1])]
+        if found:
+            return min(found, key=lambda on: not UNDERWEAR_WORD.search(on[0]))
         if t.garment and re.search(r"\b%ss?\b" % re.escape(t.holder()), p.description, re.I):
             return t.garment, t.where
         return None
@@ -1283,15 +1311,13 @@ class Layer:
     def noun(self):
         m = UNDERWEAR_WORD.search(self.thing)
         if m:
-            return "diaper" if m.group(0).lower() == "diapered" else m.group(0).lower()
+            return m.group(0).lower()
         return self.thing.split()[-1].lower()
 
 
 def with_article(thing):
     thing = thing.strip(EDGES)
     low = thing.lower()
-    if low == "diapered":
-        return "a diaper"
     if re.match(r"(?:a|an|the|her|his|their|some|one|two|\d+)\b", low) or MASS.search(low) \
             or (low.endswith("s") and not low.endswith("ss")):
         return thing
@@ -1362,8 +1388,6 @@ def chunks(description):
 def np_things(sentence):
     found = [with_article(re.sub(r"\s+(?:on\s+)?(?:underneath|beneath|under\s+(?:it|them))$", "", m.group(0), flags=re.I))
              for m in UNDER_NP.finditer(sentence)]
-    if not found and DIAPERED.search(sentence):
-        found = ["a diaper"]
     return found
 
 
@@ -1378,16 +1402,25 @@ def tidy_cut(text):
     return text.strip()
 
 
+UNDER_TRAIL = re.compile(r"\s*,?\s*(?:with|which\s+(?:has|have|bears?)|that\s+(?:has|have|bears?)|having|bearing|"
+                         r"featuring)\s+(?:(?!\b(?:and|under|underneath|beneath|over)\b)[^,;.!?])*", re.I)
+
+
 def cut_underwear(sentence):
+    """The sentence without its underwear and everything said about it, so none of it lands on the clothes over it:
+    'pink skirt and a white diaper with the logo on the front' -> 'pink skirt'. '' when no garment is left."""
     for _ in range(4):
-        m = UNDER_NP.search(sentence) or DIAPERED.search(sentence)
+        m = UNDER_NP.search(sentence)
         if not m:
             break
         before, after = sentence[:m.start()], sentence[m.end():]
+        trail = UNDER_TRAIL.match(after)
+        if trail and not cover_words(trail.group(0)):
+            after = after[trail.end():]
         if HEAD_LEAD.match(before) and not cover_words(after):
             return ""
         sentence = tidy_cut(before + " " + after)
-    return sentence
+    return "" if LOGO.search(sentence) and not cover_words(sentence) else sentence
 
 
 def worn(person, status):
@@ -1499,36 +1532,68 @@ PEEK_HIDE = re.compile(r"\b(?:hid(?:e|es|ing|den)|conceal\w*|nobody|no\s+one|car
                        r"(?:does\s+not|doesn't|don't|do\s+not|never|without)\s+(?:\w+\s+){0,2}?(?:show|reveal|flash)\w*|"
                        r"not\s+to\s+(?:show|reveal|flash))\b", re.I)
 OPEN_COVER = re.compile(r"\b(?:skirt|miniskirt|dress|minidress|sundress|gown|nightie|nightgown|kilt)\b", re.I)
+PEEK_SHOW = re.compile(r"\b(?:flash(?:es|ing|ed)?|show(?:s|ing|ed)?|reveal(?:s|ing|ed)?|display(?:s|ing|ed)?|"
+                       r"expos(?:es|ing|ed))\b", re.I)
+DIAPER = re.compile(r"\b(?:diapers?|napp(?:y|ies))\b", re.I)
 
 
-def peeked(person, status, text, rivals=()):
-    """Layers under a skirt or dress that the shot still shows, with the skirt or dress kept on: a diaper as she bends
-    over or lifts the skirt, 'to show her diaper', 'her diaper peeks out'. Only skirts and dresses: under pants or
-    shorts a layer stays hidden. A sentence has to name the layer and say it shows, or have her bend over or lift the
-    skirt; 'hopes nobody notices her diaper' is not showing it. `rivals` are the names of others here who also have
-    something covered: then the layer is hers only when hers is the last of those names before it ('Mia bends over
-    to show her diaper while Ava watches' is Mia's). Returns (layer, how) with how in 'bend', 'lift' or ''."""
+def peek_how(part, at, plain):
+    """How a sentence naming a layer (at `at`) shows it under a skirt or dress: 'lift' (she lifts the skirt), 'bend'
+    (she bends over, in this sentence or, for a layer said to show, anywhere in the shot), 'show' (a verb before the
+    layer: she flashes or shows it), 'peek' (it peeks out or shows on its own) or '' (it does not show)."""
+    if PEEK_LIFT.search(part):
+        return "lift"
+    if PEEK_BEND.search(part):
+        return "bend"
+    if PEEK_SHOW.search(part[:at]):
+        return "show"
+    if PEEK.search(part):
+        return "bend" if PEEK_BEND.search(plain) else "peek"
+    return ""
+
+
+def whose(plain, at, people, his=""):
+    """Who the shot's text means at `at`: the last of `people` named before it that the possessive `his` fits ('her
+    skirt' is never Jon's), else the only one it fits."""
+    fits = [p for p in people if his not in ("her", "his") or p.word("possessive") == his]
+    forms = name_forms(fits)
+    named = [(m.start(), p) for p in fits for f in forms[p] for m in re.finditer(r"\b%s\b" % re.escape(f), plain[:at])]
+    if named:
+        return max(named, key=lambda x: x[0])[1]
+    return fits[0] if len(fits) == 1 else None
+
+
+def peek_owner(part, lift, named):
+    """The possessive a showing sentence puts on the skirt it lifts ('pulls up her skirt') or on the layer it names
+    ('flashes her diaper'), or ''."""
+    m = (re.search(r"\b(her|his|their)\b", lift.group(0), re.I) if lift
+         else re.search(r"\b(her|his|their)\s+(?:[\w-]+\s+){0,3}$", part[:named.start()], re.I))
+    return m.group(1).lower() if m else ""
+
+
+def peeked(person, status, text, people=()):
+    """Layers under a skirt or dress that the shot shows with the skirt or dress kept on, as (layer, how), how as
+    in peek_how. Lifting the skirt shows everything under it, named or not ('Mia pulls up her skirt'). Otherwise a
+    sentence has to name the layer and show it: 'hopes nobody notices her diaper' does not, and a diaper, too thick to
+    peek out on its own, shows only when she bends over or flashes it. Under pants or shorts a layer stays hidden.
+    The sentence has to be about this person, one of `people`, everyone in the shot (see whose)."""
     plain = masked(text)
+    people = list(people) or [person]
     found = []
-    names = re.compile(r"\b(%s)\b" % "|".join(re.escape(n) for n in (person.name,) + tuple(rivals)))
     for layer in hidden_under(person, status):
         if not OPEN_COVER.search(layer.cover or ""):
             continue
-        noun = layer.noun()
-        word = re.compile(r"\b%s(?:e?s)?\b" % re.escape(noun), re.I)
+        word = re.compile(r"\b%s(?:e?s)?\b" % re.escape(layer.noun()), re.I)
         for a, b in sentences(plain):
             part = plain[a:b]
-            m = word.search(part)
-            if not m or PEEK_HIDE.search(part):
+            lift, named = PEEK_LIFT.search(part), word.search(part)
+            if not (lift or named) or PEEK_HIDE.search(part):
                 continue
-            if rivals:
-                before = names.findall(part[:m.start()])
-                if not before or before[-1] != person.name:
-                    continue
-            how = "lift" if PEEK_LIFT.search(part) else "bend" if PEEK_BEND.search(part) else ""
-            if how or PEEK.search(part):
-                if not how and PEEK_BEND.search(plain):
-                    how = "bend"
+            at = (lift or named).start()
+            if whose(plain, a + at, people, peek_owner(part, lift, named)) is not person:
+                continue
+            how = peek_how(part, at, plain)
+            if how and not (how == "peek" and DIAPER.search(layer.noun())):
                 found.append((layer, how))
                 break
     return found
@@ -1539,6 +1604,16 @@ def shown_layers(person, status):
     on, known = worn(person, status), worn(person, Status())
     return [l for l in layers(person) + added_layers(status) if thing_worn(l.thing, status)
             and not covered(l, on, known)]
+
+
+def bared(person, status):
+    """Underwear the person's own outfit covers that is in plain view right now because the story took off what was
+    over it ('Mia takes off her skirt'). A chastity belt, and what is left on someone naked, are the state lines'."""
+    if status.naked:
+        return []
+    known = worn(person, Status())
+    return [l for l in shown_layers(person, status) if l.underwear and covered(l, known, known)
+            and "chastity" not in l.noun()]
 
 
 def off_garments(person, status):
@@ -1556,7 +1631,10 @@ def outfit_changed(status):
 
 
 def revealed(person, start, end):
-    """Layers covered at the start of a shot that show by its end."""
+    """Underwear covered at the start of a shot that shows by its end because the clothes over it came off. What is
+    left on someone who ends the shot naked is the state lines'."""
+    if end.naked:
+        return []
     on_start, on_end, known = worn(person, start), worn(person, end), worn(person, Status())
     out = []
     for l in layers(person) + added_layers(start):
@@ -1566,27 +1644,19 @@ def revealed(person, start, end):
     return out
 
 
-def join_things(things):
-    return things[0] if len(things) == 1 else ", ".join(things[:-1]) + " and " + things[-1]
-
-
 def dress_part(sentence, status, on, known, plain_text):
+    """One sentence of a person's description as it goes into their outfit right now. Underwear never does: a layer
+    under clothes leaves only the clothes over it ('a diaper under her pink sundress' -> 'pink sundress'), and the
+    shot's own lines name it where the shot shows it."""
     layer = hidden_layer(sentence)
     if layer is not None:
         if thing_worn(layer.thing, status) and not covered(layer, on, known):
-            return "wearing " + layer.thing
+            return "" if layer.underwear else "wearing " + layer.thing
         if layer.garment and layer.garment not in WHOLE_OUTFIT and layer.garment in on \
                 and not names_any(plain_text, [layer.garment]):
             return layer.cover
         return ""
     if UNDERWEAR_WORD.search(sentence):
-        things = np_things(sentence)
-        bare = Layer(thing="", cover="", garment="", underwear=True)
-        if things and all(thing_worn(t, status) for t in things) and not covered(bare, on, known):
-            if names_any(sentence, status.removed) or re.search(r"\b(?:underneath|beneath|under (?:it|them))\b",
-                                                                sentence, re.I):
-                return "wearing " + join_things(things)
-            return sentence
         sentence = cut_underwear(sentence)
         if not sentence:
             return ""
@@ -1599,6 +1669,8 @@ def dress_part(sentence, status, on, known, plain_text):
 
 
 def dressed(person, status):
+    """The person's outfit right now, for the prompt: what they have on, nothing that is off, and no underwear (see
+    dress_part)."""
     on, known = worn(person, status), worn(person, Status())
     pieces = chunks(person.description)
     plain_text = " ".join(s for _, parts in pieces for s in parts if hidden_layer(s) is None)
@@ -1619,9 +1691,7 @@ def dressed(person, status):
         if out:
             keep.append(" ".join(out))
     if not status.naked:
-        bare = Layer(thing="", cover="", garment="", underwear=True)
-        keep += ["wearing " + a for a in status.added
-                 if not (UNDERWEAR_WORD.search(a) and covered(bare, on, known))]
+        keep += ["wearing " + a for a in status.added if not UNDERWEAR_WORD.search(a)]
     return ", ".join(keep)
 
 
@@ -1991,7 +2061,7 @@ class Reader:
             moves = not action and not fresh and bool(POSE_MOVES_INTO.match(m.group(0).strip()))
             for p in group:
                 before = self.states[p].pose
-                if not action and not where and before.split(" ")[0] == kind:
+                if not action and not where and before == kind:
                     out.append(Event(p, "pose", before, False))
                     continue
                 out.append(Event(p, "pose", value, action or (moves and bool(before) and before != value)))
@@ -2088,7 +2158,7 @@ class Reader:
 
     def outfit_from_story(self, plain, refs, spans):
         """Underwear the story itself says someone wears under their clothes ('Mia and Ava both wear thongs under
-        their shorts', 'Under her shorts, Mia wears a diaper') joins that person's outfit, as if it were in character
+        their shorts', 'Under her shorts, Mia wears panties') joins that person's outfit, as if it were in character
         memory, so it stays hidden while covered and shows (and stays on) when the clothes over it come off."""
         for a, b in spans:
             part = plain[a:b]
@@ -2204,8 +2274,8 @@ class Reader:
 
 
 def framing(plain, refs, view, present):
-    """Is this shot a close-up, and of whom? From a [close-up] tag or the words ('the camera zooms in on Ava's
-    diaper', 'close-up of her diaper', 'the camera focuses on Mia'). The person is the first one named after those
+    """Is this shot a close-up, and of whom? From a [close-up] tag or the words ('the camera zooms in on Ava',
+    'close-up of her', 'the camera focuses on Mia'). The person is the first one named after those
     words, else the only person in the shot."""
     m = CLOSE_UP.search(plain)
     if m is None and view != "close":
