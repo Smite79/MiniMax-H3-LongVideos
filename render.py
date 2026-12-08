@@ -1277,8 +1277,8 @@ def portraits(request, cast, story_plan, settings, sampler, host, rep):
         return
     if request.first_frame is not None:
         rep.notes.append("no picture for %s, and none was made: the first frame is connected, so the video opens on "
-                         "it and %s look as it shows" % (join_names(p.name for p in wanted),
-                                                         "they" if len(wanted) > 1 else wanted[0].word()))
+                         "it and %s as it shows" % (join_names(p.name for p in wanted), "they look" if len(wanted) > 1
+                                                    else "%s looks" % wanted[0].word()))
         return
     width, height = canvas_size(request.megapixels, PORTRAIT_RATIO)
     painter = H3(request.model, request.clip, request.vae, request.audio_vae, width, height, sampler)
