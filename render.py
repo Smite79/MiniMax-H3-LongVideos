@@ -2,6 +2,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field, replace
+from itertools import groupby
 
 import torch
 import torch.nn.functional as F
@@ -80,9 +81,6 @@ BURN_CLIP = 0.08
 BURN_SAT = 0.5
 SOFTER = 0.75
 SHARPEN_LIMIT = 0.35
-FACE_SPREAD = 1.7
-FACE_LONGEST = 512
-FACE_FILLS = 0.6
 INSET_MARGIN = 0.03
 INSET_BORDER = 2
 LUMA = torch.tensor([0.299, 0.587, 0.114])
@@ -307,33 +305,19 @@ def fit_reference(image, width, height):
     return resize(image[:1], tw, th)
 
 
-def face_crop(image):
-    if image is None:
-        return None
+def has_face(image):
+    """Whether OpenCV's face finder sees a face in the picture; False without OpenCV."""
     try:
         import cv2
     except ImportError:
-        return None
+        return False
     pixels = (image[0, :, :, :3].clamp(0, 1).cpu().numpy() * 255).astype("uint8")
     gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
     cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     if cascade.empty():
-        return None
+        return False
     least = max(24, min(gray.shape) // 12)
-    faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(least, least))
-    if len(faces) == 0:
-        return None
-    x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
-    height, width = gray.shape
-    if w >= width * FACE_FILLS or h >= height * FACE_FILLS:
-        return None
-    side = min(int(max(w, h) * FACE_SPREAD), width, height)
-    x0 = min(max(0, int(x + w / 2 - side / 2)), width - side)
-    y0 = min(max(0, int(y + h / 2 - side / 2)), height - side)
-    crop = image[:1, y0:y0 + side, x0:x0 + side, :3]
-    if side > FACE_LONGEST:
-        crop = resize(crop, FACE_LONGEST, FACE_LONGEST)
-    return crop
+    return len(cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(least, least))) > 0
 
 
 def with_values(conditioning, values):
@@ -878,19 +862,28 @@ def strengths(count, start, end, fade, opacity):
 
 
 def overlay(images, marks, margin, outline, font_name):
+    """The frames with each mark's text blended in at its level for each frame. The blend touches only the box the
+    text covers, in place on one copy of the frames and a run of frames with the same level at a time, so a long
+    video needs no memory beyond that one copy."""
     out = images.clone()
-    count, height, width = out.shape[0], out.shape[1], out.shape[2]
+    height, width = out.shape[1], out.shape[2]
     for text, place, size, levels in marks:
         if not text.strip() or not any(levels):
             continue
         color, alpha = text_layer(width, height, text, place, size, margin, outline, font_name)
-        color, alpha = color.to(out.device), alpha.to(out.device)
-        for level in sorted(set(levels)):
-            if level <= 0:
-                continue
-            picks = [i for i in range(count) if levels[i] == level]
-            a = alpha * level
-            out[picks] = out[picks] * (1 - a) + color * a
+        rows = alpha[..., 0].amax(dim=1).nonzero().flatten()
+        cols = alpha[..., 0].amax(dim=0).nonzero().flatten()
+        if rows.numel() == 0:
+            continue
+        top, bottom, left, right = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+        color = color[top:bottom, left:right].to(out.device, out.dtype)
+        alpha = alpha[top:bottom, left:right].to(out.device, out.dtype)
+        first = 0
+        for level, run in groupby(levels):
+            last = first + sum(1 for _ in run)
+            if level > 0:
+                out[first:last, top:bottom, left:right].lerp_(color, alpha * level)
+            first = last
     return out
 
 
@@ -1259,7 +1252,7 @@ def make_portrait(h3, person, facts, settings, seed, check):
     frames = frames[min(whole(SKIP_SECONDS * FPS), frames.shape[0] - 1):]
     sharp = sharpness(frames)
     every = range(0, frames.shape[0], PORTRAIT_STEP)
-    faced = [i for i in every if face_crop(frames[i:i + 1]) is not None]
+    faced = [i for i in every if has_face(frames[i:i + 1])]
     best = max(faced or every, key=lambda i: float(sharp[i]))
     return frames[best:best + 1].clone(), words
 
@@ -1374,8 +1367,6 @@ def run(request, sampler=None, host=None, hearing=None, separating=None):
     story_plan = story.read(request.prompt, request.anchor, cast)
     settings = Settings(steps=request.steps, cfg=request.cfg, sampler=request.sampler, scheduler=request.scheduler)
     portraits(request, cast, story_plan, settings, sampler, host, rep)
-    for person in cast.everyone:
-        person.face = face_crop(person.picture)
     scene, planned = plan_shots(request, cast, story_plan, rep)
     for i, item in enumerate(planned, 1):
         RECORD.note("shot%02d_plan" % i, {"text": item.written.text, "frames": item.frames,

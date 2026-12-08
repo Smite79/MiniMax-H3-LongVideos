@@ -178,7 +178,6 @@ class Person:
     gender: str = "they"
     slot: int = 0
     picture: object = None
-    face: object = None
 
     def word(self, case="subject"):
         return PRONOUNS[self.gender][CASES[case]]

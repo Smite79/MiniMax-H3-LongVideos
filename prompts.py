@@ -59,6 +59,10 @@ WRISTS = {"handcuffs": "held together in handcuffs", "rope": "tied together with
 ANKLES = dict(WRISTS, chains="held in shackles", handcuffs="held together in ankle cuffs")
 POSES = {"sitting": ("seated", "does not stand up"), "standing": ("standing", "does not sit or lie down"),
          "lying": ("lying", "does not get up"), "kneeling": ("kneeling", "does not get up")}
+IDLE = (("dancing", r"danc\w*"), ("swaying", r"sway\w*"), ("rocking", r"rock(?:s|ed|ing)?"), ("bouncing", r"bounc\w*"))
+MUSIC = re.compile(r"\b(?:music\w*|songs?|sings?|sang|sung|singing|melod(?:y|ies)|tunes?|radio|stereo|playlist|"
+                   r"danc\w*)\b", re.I)
+NO_MUSIC = "No music plays."
 
 
 @dataclass
@@ -278,7 +282,7 @@ def logo_shows(t, facts):
 def gather(facts, things, place_picture):
     found = [Picture(place_picture, "place", None)] if place_picture is not None else []
     for p in facts.present:
-        found += [Picture(x, role, p) for x, role in ((p.picture, "person"), (p.face, "face")) if x is not None]
+        found += [Picture(p.picture, "person", p)] if p.picture is not None else []
     seen_on = {p: seen_layers(p, facts) for p in facts.present}
     items = list(facts.items) + [t for t in things if t.owner in seen_on and not t.logo and t not in facts.items
                                  and any(names_garment(l, t.name.split()[-1]) for l in seen_on[t.owner])]
@@ -303,14 +307,13 @@ def gather(facts, things, place_picture):
 
 def arrange(found, numbered=()):
     """The order a shot's pictures are numbered in: as the shot's chain has numbered them so far, then new ones (the
-    place, each person's picture with their face right after it, items, logos), so a person keeps the same numbers
-    from shot to shot."""
+    place, each person's picture, items, logos), so a person keeps the same number from shot to shot."""
     first = {key: i for i, key in enumerate(numbered)}
-    roles = {"place": 0, "person": 1, "face": 2, "item": 1, "logo": 3}
+    roles = {"place": 0, "person": 1, "item": 1, "logo": 3}
 
     def rank(x):
         slot = getattr(x.owner, "slot", 0) or 0
-        return -1 if x.role == "place" else 2000 + slot if x.role == "logo" else slot if x.role in ("person", "face") \
+        return -1 if x.role == "place" else 2000 + slot if x.role == "logo" else slot if x.role == "person" \
             else 1000 + slot
 
     return sorted(found, key=lambda x: (first.get((x.owner, x.role), len(first)), rank(x), roles[x.role]))
@@ -319,7 +322,7 @@ def arrange(found, numbered=()):
 def in_picture_order(people, ordered):
     first = {}
     for number, x in enumerate(ordered):
-        if x.role in ("person", "face"):
+        if x.role == "person":
             first.setdefault(x.owner, number)
     return sorted(people, key=lambda p: first.get(p, len(ordered)))
 
@@ -327,8 +330,8 @@ def in_picture_order(people, ordered):
 def picture_names(ordered):
     out = []
     for number, x in enumerate(ordered, 1):
-        name = ("the place" if x.role == "place" else "%s (face)" % x.owner.name if x.role == "face" else
-                "logo on %s's %s" % (x.owner.owner.name, x.owner.garment) if x.role == "logo" else x.owner.name)
+        name = ("the place" if x.role == "place" else "logo on %s's %s" % (x.owner.owner.name, x.owner.garment)
+                if x.role == "logo" else x.owner.name)
         out.append("<Picture %d> %s" % (number, name))
     return out
 
@@ -407,8 +410,7 @@ def diaper_sound(p, facts):
         heard = "%s diaper makes a %s" % (his, sound)
     else:
         heard = "a %s comes from %s" % (sound, "under %s %s" % (his, cover) if cover else "around %s hips" % his)
-    return ("Every time %s moves, %s, in time with each step, shift and bend, falling quiet the moment the movement "
-            "stops." % (p.name, heard))
+    return "Every time %s moves, %s, falling quiet the moment the movement stops." % (p.name, heard)
 
 
 def layer_lines(p, facts):
@@ -449,17 +451,28 @@ def own_clothes(p, facts):
 
 
 def picture_line(p, labels, own):
-    """Which pictures show p, with p's name each time, so with two women in a shot H3 cannot tie one's picture to the
-    other. `own`: p's clothing follows the prompt, not the picture."""
-    full, face = labels.get((p, "person")), labels.get((p, "face"))
+    """Which picture shows p, with p's name, so with two women in a shot H3 cannot tie one's picture to the other.
+    `own`: p's clothing follows the prompt, not the picture."""
+    full = labels.get((p, "person"))
     if not full:
-        return "%s's face matches %s." % (p.name, face) if face else ""
-    line = ("%s's face, hair and body look exactly like %s" if own else "%s looks exactly like %s") % (p.name, full)
-    if face:
-        line += ", and %s's face matches %s" % (p.name, face)
+        return ""
     if own:
-        line += ", but %s's clothing follows this prompt, not the %s" % (p.name, "pictures" if face else "picture")
-    return line + "."
+        return "%s's face, hair and body look exactly like %s, but %s's clothing follows this prompt, not the picture." \
+            % (p.name, full, p.name)
+    return "%s looks exactly like %s." % (p.name, full)
+
+
+def still_line(present, action):
+    """Everyone moves only as the prompt says: given time to fill, a video model has people dance, sway, rock or bounce
+    in place. Any of those the shot itself describes is left out of the list."""
+    if not present:
+        return ""
+    banned = [word for word, pattern in IDLE if not re.search(r"\b%s\b" % pattern, action, re.I)]
+    line = "%s %s only as this prompt describes and otherwise %s still in place" % (
+        join(p.name for p in present), "move" if len(present) > 1 else "moves", "hold" if len(present) > 1 else "holds")
+    if not banned:
+        return line + "."
+    return line + ", with no %s." % (banned[0] if len(banned) == 1 else ", ".join(banned[:-1]) + " or " + banned[-1])
 
 
 def person_lines(present, labels, facts):
@@ -606,8 +619,10 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None, number
     action = tag_speakers(story.unquote_written(speech_marks(facts.shot.text, facts.lines)), aloud, ids, names)
     parts += printed_lines([w for x in parts + [action] for w in story.printed_words(x)])
     parts.append(OPENS + action if opens_fresh else action)
+    plain = story.masked(facts.shot.text)
+    parts.append(still_line(people, plain))
     said, spoken, quiet = speech_lines(facts, gagged, ids)
-    parts += said + [ONLY]
+    parts += said + ([] if MUSIC.search("%s %s" % (scene, plain)) else [NO_MUSIC]) + [ONLY]
     inside = ["%s inside %s" % (p.name, facts.end[p].inside or facts.start[p].inside) for p in facts.present
               if facts.start[p].inside or facts.end[p].inside]
     return Written(text=" ".join(x for x in parts if x), pictures=[x.image for x in ordered],
@@ -617,8 +632,7 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None, number
 
 def compose_inset(text, everyone):
     present = story.named_in(text, everyone)
-    found = [Picture(x, role, p) for p in present for x, role in ((p.picture, "person"), (p.face, "face"))
-             if x is not None]
+    found = [Picture(p.picture, "person", p) for p in present if p.picture is not None]
     ordered = arrange(found)
     labels = {(x.owner, x.role): "<Picture %d>" % n for n, x in enumerate(ordered, 1)}
     parts = []
@@ -632,5 +646,6 @@ def compose_inset(text, everyone):
     parts = [story.keep_printed(x) for x in parts if x]
     action = story.keep_printed(text)
     parts += printed_lines([w for x in parts + [action] for w in story.printed_words(x)])
-    parts += [OPENS + sentence(action), ONLY]
-    return Written(text=" ".join(parts), pictures=[x.image for x in ordered], names=picture_names(ordered))
+    parts += [OPENS + sentence(action), still_line(in_picture_order(present, ordered), story.masked(text)), ONLY]
+    return Written(text=" ".join(x for x in parts if x), pictures=[x.image for x in ordered],
+                   names=picture_names(ordered))
