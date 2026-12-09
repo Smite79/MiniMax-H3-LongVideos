@@ -1,3 +1,15 @@
+---
+license: gpl-3.0
+pipeline_tag: text-to-video
+tags:
+- comfyui
+- comfyui-custom-node
+- minimax-h3
+- text-to-video
+- image-to-video
+- video-generation
+---
+
 # H3 Long Videos
 
 > [!IMPORTANT]
