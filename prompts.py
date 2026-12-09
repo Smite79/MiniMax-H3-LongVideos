@@ -47,6 +47,8 @@ FILLER = re.compile(r"^(?:(?:a|an|the|very|quite|rather)\s+)+|\s+(?:woman|man|gi
 COLOR = re.compile(r"\b(?:white|black|pink|red|blue|green|yellow|purple|orange|gr[ae]y|brown|beige|cream|ivory|navy|"
                    r"teal|turquoise|lilac|lavender|violet|gold(?:en)?|silver|tan|peach|mint|maroon|burgundy|khaki|"
                    r"olive|coral|magenta|cyan|clear|transparent)\b", re.I)
+THONG = re.compile(r"\b(?:thongs?|g-?strings?|string\s+panties)\b", re.I)
+FABRIC = re.compile(r"\b(?:lace|satin|silk|cotton|mesh|leather|latex|vinyl|pvc|lycra|spandex|nylon|velvet)\b", re.I)
 REVEAL = {"lift": "Once %(name)s's %(cover)s is lifted, the %(noun)s underneath %(is)s in plain view.",
           "show": "To show %(it)s, %(name)s lifts the hem of %(his)s %(cover)s and the %(noun)s underneath %(is)s in "
                   "plain view.",
@@ -66,6 +68,7 @@ LINKED = {"handcuffs": "the handcuffs on %s wrists", "leather cuffs": "the leath
           "chains": "the chain between %s wrists"}
 REAR_CHAIN = ("a rigid chain of thick, solid, mirrored steel links, as stiff and unbending as solid steel and always the "
               "same length")
+BARE = {"chest": "bare from the waist up", "hips": "bare from the waist down", "legs": "bare-legged", "feet": "barefoot"}
 POSES = {"sitting": "seated", "crouching": "crouched", "bending": "bent", "all-fours": "on all fours"}
 STILL = {"standing": "%s stands still in one spot, upright and steady",
          "sitting": "%s stays seated in one spot, upright and steady",
@@ -467,6 +470,13 @@ def color_of(p, garment):
     return ""
 
 
+def stands_out(p, color, over):
+    shade = color_of(p, over) if color and over else ""
+    if not shade or shade == color:
+        return ""
+    return " Its %s stands out against %s %s %s." % (color, p.word("possessive"), shade, over.split()[-1])
+
+
 def diaper_look(p, layer, over=""):
     if not story.DIAPER.search(layer.thing):
         return ""
@@ -477,14 +487,27 @@ def diaper_look(p, layer, over=""):
             "seat, with high-cut leg openings at the very tops of %s thighs, %s." % (
                 ("thick %s cloth diaper" if cloth else "bulky %s disposable diaper with a crinkly plastic cover") % color,
                 her, her, her, "pinned at each hip" if cloth else "a wide tab taped across each hip"))
-    shade = color_of(p, over) if over else ""
-    return line + (" Its %s stands out against %s %s %s." % (color, her, shade, over.split()[-1])
-                   if shade and shade != color else "")
+    return line + stands_out(p, color, over)
+
+
+def thong_look(p, layer, sides, over=""):
+    her = p.word("possessive")
+    color = color_of(p, layer.thing)
+    fabric = FABRIC.search(layer.thing)
+    shade = color + " " if color else ""
+    cloth = shade + (fabric.group(0).lower() if fabric else "fabric")
+    part = {"front": "a small triangle of %s covers %s crotch" % (cloth, her),
+            "rear": "a single thin %sstring runs up between %s buttocks, leaving %s buttocks bare" % (shade, her, her)}
+    turns = "".join(", and %s, %s" % (turn_words(p, side), part[side]) for side in sides[1:])
+    return (" It is a tiny thong: thin %sstrings sit high on %s hips, and %s%s." % (shade, her, part[sides[0]], turns)
+            + stands_out(p, color, over))
 
 
 def underwear_look(p, layer, sides, over=""):
     if story.CROTCH_CHAIN.search(layer.thing):
         return " It is %s." % chain_design(p, layer.thing, sides)
+    if THONG.search(layer.thing):
+        return thong_look(p, layer, sides, over)
     return diaper_look(p, layer, over)
 
 
@@ -550,9 +573,10 @@ def diaper_sound(p, facts):
 def layer_lines(p, facts, belt_label=None):
     start, end, sides = facts.start[p], facts.end[p], facing(p, facts)
     his = p.word("possessive")
-    out = ["%s wears %s under %s %s; when the %s %s off, the %s shows and stays on %s.%s" % (
-        p.name, l.thing, his, l.cover, l.garment, "come" if l.plural() else "comes", l.noun(), p.word("object"),
-        underwear_look(p, l, sides)) for l in story.revealed(p, start, end) if not story.CHASTITY.search(l.thing)]
+    out = ["%s wears %s under %s %s; when the %s %s off, the %s %s on %s.%s" % (
+        p.name, l.thing, his, l.cover, l.garment, "come" if plural(l.garment) else "comes", l.noun(),
+        "show and stay" if plural(l.noun()) else "shows and stays", p.word("object"), underwear_look(p, l, sides))
+        for l in story.revealed(p, start, end) if not story.CHASTITY.search(l.thing)]
     still_shown = {l.thing for l in story.shown_layers(p, end)}
     out += ["%s keeps the %s on the whole shot." % (p.name, l.noun()) for l in story.shown_layers(p, start)
             if not l.underwear and l.thing in still_shown]
@@ -607,6 +631,27 @@ def still_lines(present, facts=None):
     return out
 
 
+def regions(word):
+    if story.KIND.get(word) == "shoes":
+        return {"feet"}
+    under = {story.UNDER_REGION[word]} if word in story.UNDER_REGION else set()
+    return (set(story.COVERS.get(word, ())) - {"diaper"}) | under
+
+
+def held_regions(p, status):
+    held = set().union(*[regions(w) for w in story.worn(p, status)])
+    return held | {"hips" if story.cover_for(l) == "diaper" else story.cover_for(l) for l in story.all_layers(p, status)
+                   if l.underwear and story.thing_worn(l.thing, status)}
+
+
+def bare_line(p, facts, gone):
+    held = held_regions(p, facts.start[p]) | held_regions(p, facts.end[p])
+    opened = set().union(*[regions(w) for w in gone]) - held
+    bare = [r for r in BARE if r in opened and not (r == "legs" and "hips" in opened)
+            and not (r == "hips" and "legs" in held)]
+    return "%s stays %s the whole shot." % (p.name, join([BARE[r] for r in bare])) if bare else ""
+
+
 def person_lines(present, labels, facts, belt_label=None):
     out = []
     for p in present:
@@ -616,10 +661,7 @@ def person_lines(present, labels, facts, belt_label=None):
         if description:
             out.append(about(p.name, description))
         still_off = story.off_garments(p, end)
-        stay_off = [w for w in story.off_garments(p, start) if w in still_off]
-        if stay_off:
-            many = len(stay_off) > 1 or plural(stay_off[0])
-            out.append("%s's %s %s off the whole shot." % (p.name, join(stay_off), "stay" if many else "stays"))
+        out.append(bare_line(p, facts, [w for w in story.off_garments(p, start) if w in still_off]))
         out += layer_lines(p, facts, belt_label)
         out.append(diaper_sound(p, facts))
     return [x for x in out if x]
@@ -705,7 +747,8 @@ def mouth_line(p, facts, speaks):
     if p in facts.sounds:
         return "%s's only sounds are the ones this prompt describes." % p.name
     if free:
-        return "%s stays silent and keeps %s mouth closed the whole time." % (p.name, his)
+        return "%s's lips stay pressed together the whole time, and %s %s quietly through %s nose." % (
+            p.name, p.word("subject"), "breathe" if p.gender == "they" else "breathes", his)
     return "%s stays silent the whole time." % p.name
 
 

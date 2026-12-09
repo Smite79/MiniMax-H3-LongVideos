@@ -177,6 +177,7 @@ added to every shot so the video stays in one place.
 - **Babble.** Keep dialogue short and give each line its own shot. Lower `longest_shot` if extra words keep
   appearing. Some models (10Eros, Sulphur3) babble in almost every shot where people are on screen and nobody has a
   line; the voice check makes those moments again once, so some babble can still get through.
+- **OliviaRossi's Singularity models.** These models may cause babble, and it cannot be avoided.
 - **Burn-in or harsh contrast.** If `info` says shot 1 already looks overdone, lower the LoRA strength or `cfg`.
   Later shots are matched to shot 1, so shot 1 sets the look.
 - **Faces drifting.** Connect a clear, front-facing picture for each character. The node shows them to H3 in every

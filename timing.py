@@ -1,6 +1,7 @@
 import re
 
 from . import story
+from .story import verb_forms
 
 QUICK = 0.8
 MOVE = 1.8
@@ -9,69 +10,51 @@ OTHER = 1.5
 HOLD = 0.0
 
 
-def forms(words):
-    out = []
-    for word in words.split():
-        base, *extra = word.split("/")
-        out.extend(extra)
-        double = base.endswith("+")
-        base = base.rstrip("+")
-        if base.endswith("y") and base[-2] not in "aeiou":
-            out += [base, base[:-1] + "ies", base[:-1] + "ied", base + "ing"]
-        elif base.endswith("e") and not base.endswith(("ee", "ye", "oe")):
-            out += [base, base + "s", base + "d", base[:-1] + "ing"]
-        else:
-            stem = base + base[-1] if double else base
-            out += [base, base + ("es" if base.endswith(("s", "sh", "ch", "x", "z", "o")) else "s"), stem + "ed",
-                    stem + "ing"]
-    return r"\b(?:%s)\b" % "|".join(sorted(set(out), key=len, reverse=True))
-
-
 def then(verbs, tail):
-    return r"%s\s+(?:%s)\b" % (forms(verbs), tail)
+    return r"%s\s+(?:%s)\b" % (verb_forms(verbs), tail)
 
 
 OWN = r"(?:her|his|their)"
 DRESSING = re.compile(r"%s|%s|%s|%s" % (
     then("take/took pull slip+ peel shrug+ put+ tug+ wriggle step+ kick", r"(?:[\w'-]+\s+){0,4}?(?:off|on|out\s+of|into)"),
-    forms("remove unbutton unzip+ undo/undid/undoes"),
+    verb_forms("remove unbutton unzip+ undo/undid/undoes"),
     then("zip+ button", "up"),
     then("change", r"clothes|into|out\s+of")), re.I)
-UNDRESSING = re.compile(r"%s|%s" % (forms("undress strip+"), then("get+/got", "dressed|undressed|changed")), re.I)
+UNDRESSING = re.compile(r"%s|%s" % (verb_forms("undress strip+"), then("get+/got", "dressed|undressed|changed")), re.I)
 
 KINDS = [(seconds, re.compile(pattern, re.I)) for seconds, pattern in (
     (QUICK, "|".join((
-        r"%s\s+%s\s+(?:eyes|mouth)\b" % (forms("close open shut+"), OWN),
-        r"%s\s+(?:an|%s)\s+eyebrows?\b" % (forms("raise"), OWN),
-        r"%s\s+%s\s+heads?\b" % (forms("shake/shook"), OWN),
-        r"%s\s+%s\s+eyes\b" % (forms("roll"), OWN),
-        r"%s\s+%s\s+lips?\b" % (forms("bite/bit"), OWN),
-        r"%s\s+%s\s+(?:arms|legs)\b" % (forms("cross"), OWN),
+        r"%s\s+%s\s+(?:eyes|mouth)\b" % (verb_forms("close open shut+"), OWN),
+        r"%s\s+(?:an|%s)\s+eyebrows?\b" % (verb_forms("raise"), OWN),
+        r"%s\s+%s\s+heads?\b" % (verb_forms("shake/shook"), OWN),
+        r"%s\s+%s\s+eyes\b" % (verb_forms("roll"), OWN),
+        r"%s\s+%s\s+lips?\b" % (verb_forms("bite/bit"), OWN),
+        r"%s\s+%s\s+(?:arms|legs)\b" % (verb_forms("cross"), OWN),
         then("look", "at|up|down|over|away|back|around|round|into|out|toward|towards|to"),
         then("turn", "to|toward|towards")))),
-    (HOLD, "|".join((then("lean", "against|on"), r"%s(?!\s+(?:up|out)\b)" % forms("hold/held"), forms("look")))),
+    (HOLD, "|".join((then("lean", "against|on"), r"%s(?!\s+(?:up|out)\b)" % verb_forms("hold/held"), verb_forms("look")))),
     (MOVE, "|".join((
         then("sit+/sat", "down|back|up"), then("stand/stood get+/got", "up"),
         then("lean", "back|forward|forwards|in|over|closer|down|toward|towards"),
         then("turn", "around|away|round|back|on|off"), then("lie/lay/lays/lying lay", "down|back"),
         then("pick", "up"), then("hold/held", "up|out"), then("take/took", r"a\s+(?:seat|sip|bite|drink|step)"),
-        then("shake/shook", "hands"), r"%s\s+%s\s+(?:fingers|hands?)\b" % (forms("run+/ran"), OWN),
+        then("shake/shook", "hands"), r"%s\s+%s\s+(?:fingers|hands?)\b" % (verb_forms("run+/ran"), OWN),
         r"(?<!her )(?<!his )(?<!their )(?<!the )(?<!both )(?<!two )\bhand(?:s|ed|ing)?\s+(?=(?:it|him|her|them|"
         r"the|a|an|over|(?-i:[A-Z])\w*)\b)"))),
     (LONG, "|".join((
-        forms("walk stroll wander run+/ran jog+ march stride/strode hurry rush enter exit leave cross approach return "
+        verb_forms("walk stroll wander run+/ran jog+ march stride/strode hurry rush enter exit leave cross approach return "
               "arrive climb dance pour cook stir+ wash clean fold pack unpack chop+ bake fry write/wrote type search "
               "carry drag+ sweep/swept mop+ vacuum"),
         then("come/came go/went head", "in|into|inside|out|outside|over|back|down|up|upstairs|downstairs|to|toward|"
                                        "towards|through|home|across|for"),
         then("make/made", r"(?:a\s+|the\s+|some\s+)?(?:coffee|tea|breakfast|lunch|dinner|bed|sandwich|drink)")))),
-    (MOVE, forms("rise/rose kneel/knelt crouch squat+ step+ jump put+ place set+ give/gave take/took grab+ reach hug+ "
+    (MOVE, verb_forms("rise/rose kneel/knelt crouch squat+ step+ jump put+ place set+ give/gave take/took grab+ reach hug+ "
                  "embrace kiss cuddle drink/drank eat/ate bite/bit lift raise show open close shut+ throw/threw toss "
                  "catch/caught push pull rub+ stroke touch pat+ caress adjust fix straighten brush tuck stretch "
                  "hang/hung drop+ knock spin+/spun move slide/slid")),
-    (QUICK, forms("nod+ smile grin+ laugh giggle chuckle smirk sigh shrug+ wink blink glance wave point frown gasp "
+    (QUICK, verb_forms("nod+ smile grin+ laugh giggle chuckle smirk sigh shrug+ wink blink glance wave point frown gasp "
                   "tilt clap+ yawn blush cheer turn wince flinch pout")),
-    (HOLD, r"%s|\b(?:is|are|was|were|has|have|had)\b" % forms(
+    (HOLD, r"%s|\b(?:is|are|was|were|has|have|had)\b" % verb_forms(
         "sit+/sat stand/stood watch listen wait sleep/slept lie/lies/lying stay remain rest relax wear/wore stare gaze "
         "seem feel/felt")),
 )]

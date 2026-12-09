@@ -55,6 +55,24 @@ def word_forms(words):
     return "(?:%s)" % "|".join(out)
 
 
+def verb_forms(words):
+    out = []
+    for word in words.split():
+        base, *extra = word.split("/")
+        out.extend(extra)
+        double = base.endswith("+")
+        base = base.rstrip("+")
+        if base.endswith("y") and base[-2] not in "aeiou":
+            out += [base, base[:-1] + "ies", base[:-1] + "ied", base + "ing"]
+        elif base.endswith("e") and not base.endswith(("ee", "ye", "oe")):
+            out += [base, base + "s", base + "d", base[:-1] + "ing"]
+        else:
+            stem = base + base[-1] if double else base
+            out += [base, base + ("es" if base.endswith(("s", "sh", "ch", "x", "z", "o")) else "s"), stem + "ed",
+                    stem + "ing"]
+    return r"\b(?:%s)\b" % "|".join(sorted(set(out), key=len, reverse=True))
+
+
 KIND = {w: kind for kind, _, words in GARMENTS for w in word_list(words)}
 COVERS = {w: set(regions.split()) - {"open"} for _, regions, words in GARMENTS for w in word_list(words)}
 COVERS.update({w: set(covers.split()) for _, covers, words in UNDERWEAR_ON for w in word_list(words)})
@@ -62,10 +80,52 @@ OPEN = {w for _, regions, words in GARMENTS if "open" in regions.split() for w i
 UNDER_REGION = {w: region for region, _, words in UNDERWEAR_ON for w in word_list(words)}
 CANON = {joint_free(w): w for w in list(KIND) + list(UNDER_REGION)}
 CLOTHING = set(CANON.values())
+PANTIES = ("panties, thong, g-string, string panties, knickers, undies, briefs, bikini briefs, hipsters, boyshorts, "
+           "tangas, cheekies, cheeky briefs, microkini briefs, boxers")
+SHIRTS = "shirt, t-shirt, tee, blouse, top, tank top, crop top, tube top, camisole, cami, polo, jersey, turtleneck, halter"
+KNITS = "sweater, jumper, sweatshirt, hoodie, cardigan"
+FAMILIES = (
+    "skirt, miniskirt, microskirt, overskirt, kilt, tutu, sarong",
+    "dress, sundress, minidress, maxidress, shirtdress, gown, ballgown, frock, pinafore, cheongsam, qipao, sari, saree",
+    "nightdress, nightgown, nightie, negligee, chemise, babydoll, nightshirt",
+    "robe, bathrobe, housecoat, kimono, kaftan, caftan, muumuu, abaya",
+    "tunic, smock",
+    "cloak, cape, poncho",
+    "shorts, hot pants, skort, culottes",
+    "pants, trousers, jeans, slacks, chinos, khakis, capris, joggers, sweatpants, track pants",
+    "leggings, jeggings",
+    "romper, playsuit, jumpsuit, overalls, dungarees, coveralls, boilersuit",
+    "bodysuit, leotard, unitard, catsuit",
+    "swimsuit, bathing suit, bikini",
+    "onesie, pajamas, pyjamas, sleepsuit, sleeper",
+    SHIRTS,
+    KNITS,
+    "jacket, blazer, bolero, shrug",
+    "coat, overcoat, raincoat, trenchcoat, parka",
+    "vest, waistcoat",
+    "corset, bustier, bodice",
+    "shoes, boots, heels, sneakers, sandals, slippers, flats, pumps, loafers, trainers",
+    "hat, cap, beanie, bonnet",
+    "glasses, sunglasses",
+    "tie, bowtie",
+    "gloves, mittens",
+    PANTIES,
+    "diaper, nappy, pull-up",
+    "plastic pants, rubber pants, diaper cover, bloomers",
+    "bra, bralette",
+    "stockings, tights, pantyhose",
+)
+FAMILY = {w: n for n, words in enumerate(FAMILIES) for w in word_list(words)}
+UMBRELLA = {"underwear": word_list(PANTIES + ", bra, bralette"),
+            "lingerie": word_list(PANTIES + ", bra, bralette, stockings, tights, pantyhose, negligee, chemise, babydoll"),
+            "top": word_list(SHIRTS + ", " + KNITS + ", vest, waistcoat, corset, bustier, bodice"),
+            "dress": [w for w, kind in KIND.items() if kind == "dress"],
+            "pants": word_list("leggings, jeggings, " + PANTIES),
+            "coat": word_list("jacket, blazer, cloak, cape, poncho")}
 WHOLE_OUTFIT = ("outfit", "clothes", "clothing", "attire")
 OUTER = word_forms(KIND)
 UNDERWEAR = word_forms(UNDER_REGION)
-ANY_GARMENT = re.compile(r"\b%s\b" % word_forms(list(KIND) + list(UNDER_REGION)), re.I)
+ANY_GARMENT = re.compile(r"\b%s\b(?!-[a-z])" % word_forms(list(KIND) + list(UNDER_REGION)), re.I)
 GARMENT_WORD = ANY_GARMENT
 OUTER_WORD = re.compile(r"\b%s\b" % OUTER, re.I)
 UNDERWEAR_WORD = re.compile(r"\b%s\b" % UNDERWEAR, re.I)
@@ -290,9 +350,6 @@ class Layer:
     garment: str
     underwear: bool = False
 
-    def plural(self):
-        return self.garment in WHOLE_OUTFIT or (self.garment.endswith("s") and not self.garment.endswith("ss"))
-
     def noun(self):
         m = UNDERWEAR_WORD.search(self.thing)
         return m.group(0).lower() if m else self.thing.split()[-1].lower()
@@ -355,7 +412,14 @@ def singular(word):
 
 
 def garment_names(phrase):
-    return [singular(m.group(0)) for m in ANY_GARMENT.finditer(phrase or "")]
+    found = list(ANY_GARMENT.finditer(phrase or ""))
+    return [singular(m.group(0)) for i, m in enumerate(found)
+            if not (i + 1 < len(found) and found[i + 1].start() == m.end() + 1 and phrase[m.end()] in " -")]
+
+
+def several(phrase):
+    words = [m.group(0).lower() for m in ANY_GARMENT.finditer(phrase or "")]
+    return bool(words) and joint_free(words[-1]) not in CANON
 
 
 def garment_kind(phrase):
@@ -1235,7 +1299,9 @@ CLAUSE_START = re.compile(r"(?:^|[.!?;:\"”]\s*|,\s*|\b(?:and|then|but|while|as
                           r"who)\s+)(?:(?:\w+ly|then|also|just|now|finally|still|both|all|again)\s+)*$", re.I)
 OBJECT_HER = re.compile(r"\s*(?:[.,;:!?\"”)]|$|(?:to|and|in|on|at|up|down|off|out|back|from|with|by|for|into|onto|over|"
                         r"close|closer|tight|tightly|gently|softly|again|away|around|through|while|as|so|because|until|"
-                        r"before|after|but|or|then|now|here|there|too|once|a|an|the|some|one)\b)", re.I)
+                        r"before|after|but|or|then|now|here|there|too|once|a|an|the|some|one)\b|(?:naked|nude|topless|"
+                        r"bottomless|bare-?foot(?:ed)?)\b(?!\s+(?:[\w-]+\s+)?(?:body|form|figure|skin|self|torso|frame|"
+                        r"breasts|chest|back|legs|feet|bottom|butt)\b))", re.I)
 ADVERBS = re.compile(r"\s+(?:(?:\w+ly|also|then|just|finally|still|now|both|all|again|quickly|slowly)\s+)*", re.I)
 TOLD_TO = re.compile(r"\s+to\s+(?:(?!(?:and|then|but|while|as|before|after)\b)\w+\s+){0,3}", re.I)
 COMMANDS = re.compile(r"\b(?:tells?|told|orders?|ordered|asks?|asked|forces?|forced|commands?|commanded|instructs?|"
@@ -1259,26 +1325,142 @@ OFF_CAMERA = re.compile(r"\b(?:off[- ]?screen|off[- ]camera|out of (?:frame|shot
 ALONE = re.compile(r"\b(?:alone|by (?:her|him|them)sel(?:f|ves)|on (?:her|his|their) own)\b", re.I)
 
 LIST_SPLIT = re.compile(r"\s*(?:,\s*(?:and\s+|then\s+)?|\band\b|\bthen\b|\bplus\b)\s*", re.I)
-OFF_VERB = re.compile(r"\b(?:(?:takes?|took|taking|pulls?|pulled|pulling|slips?|slipped|slipping|peels?|peeled|strips?|"
-                      r"stripped|tugs?|tugged|kicks?|kicked|shrugs?|shrugged|wriggles?|wriggled|shimm(?:ies|ied|y))\s+off|"
-                      r"(?:pulls?|pulled|pulling|tugs?|tugged|yanks?|yanked)\s+down|removes?|removed|removing|"
-                      r"unbuttons?\s+and\s+removes?|(?:slips?|slipped|steps?|stepped|wriggles?|wriggled|climbs?|climbed)"
-                      r"\s+out\s+of)\b", re.I)
-OFF_AFTER = re.compile(r"\b(?:takes?|took|taking|pulls?|pulled|slips?|slipped|peels?|peeled|tugs?|tugged|kicks?|kicked|"
-                       r"gets?|got)\s+((?:[\w'’-]+\s+){1,5}?)(?:off|down)\b", re.I)
-FALLS_OFF = re.compile(r"\b(%s)\s+(?:comes?|came|falls?|fell|slides?|slid|drops?|dropped|slips?|slipped)\s+(?:off|down|"
-                       r"away|to\s+the\s+floor)\b" % word_forms(list(KIND) + list(UNDER_REGION)), re.I)
-NAKED = re.compile(r"\b(?:strips?|stripped|stripping)(?:\s+(?:naked|down|bare|nude))?\b(?!\s+(?:off\b|to\b|(?:her|his|"
-                   r"their|the|a|an)\s+(?:[\w-]+\s+){0,2}?%s))|\bundress(?:es|ed|ing)?\b|\b(?:gets?|got|is|are|stands?|"
-                   r"stood)\s+(?:completely\s+|fully\s+|stark\s+)?(?:naked|nude)\b" % ANY_GARMENT.pattern, re.I)
-ON_VERB = re.compile(r"\b(?:(?:puts?|putting|pulls?|pulled|pulling|slips?|slipped|slipping|tugs?|tugged)\s+on|(?:slips?|"
-                     r"slipped|steps?|stepped|changes?|changed|gets?|got)\s+(?:back\s+)?into|dresses\s+(?:herself\s+|"
-                     r"himself\s+)?in|(?:pulls?|pulled|tugs?|tugged)\s+up|wears|is\s+wearing|has\s+on|dressed\s+in)\b",
+LIST_ITEM = re.compile(r"\s*(?:(?:the\s+rest\s+of|what['’]s\s+left\s+of|a|an|the|some|any|all|both|each|every|of|her|his|"
+                       r"their|its|(?-i:[A-Z])[\w-]*['’]s)\s+)*(?:(?!(?:a|an|the|some|her|his|their|its|of|with|and|or|in|"
+                       r"on|at|to|over|under|underneath|beneath|wears?|wearing|is|are|was|were)\b)[\w'’-]+\s+){0,4}?%s"
+                       r"(?:\s+%s)*" % (ANY_GARMENT.pattern, ANY_GARMENT.pattern), re.I)
+LIST_GOES_ON = re.compile(r"\s*(?:$|[^\w\s]|(?:in|into|with|at|on|onto|from|to|before|after|while|as|for|by|over|under|"
+                          r"off|down|away|too|again|first|together|\w+ly)\b)", re.I)
+TAKE = verb_forms("take/took/taken pull slip+ peel strip+ tug+ kick shrug+ wriggle wiggle shimmy yank rip+ tear/tore/torn "
+                  "get+/got/gotten ease slide/slid work push roll draw/drew/drawn lift whip+ wrench shake/shook/shaken "
+                  "cut+ drag+")
+LOWER = verb_forms("pull tug+ yank push drag+ slide/slid roll ease work peel")
+ESCAPE = verb_forms("step+ slip+ wriggle wiggle shimmy climb get+/got squirm struggle wrestle peel kick")
+FREE = verb_forms("strip+ help get+/got ease peel wrestle work")
+SHED = verb_forms("remove shed+ doff discard drop+ ditch lose/lost")
+FLING = verb_forms("kick throw/threw/thrown toss fling/flung hurl chuck")
+DROPS = verb_forms("fall/fell/fallen drop+ slide/slid slip+ pool crumple come/came tumble")
+RAISE = verb_forms("pull tug+ hitch yank draw/drew/drawn slide/slid ease work shimmy wriggle wiggle roll inch")
+FASTEN = verb_forms("zip+ button buckle fasten clasp lace")
+OWNED = r"(?:her|his|their)"
+LEAD = r"(?:(?:the|a|an|her|his|their|its|(?-i:[A-Z])[\w-]*['’]s)\s+)"
+OWN_LEAD = r"(?:(?:her|his|their|(?-i:[A-Z])[\w-]*['’]s)\s+)"
+NP_LEAD = r"(?:(?:the|a|an|her|his|their|its|all|both|rest|of|what['’]s|left|(?-i:[A-Z])[\w-]*['’]s)\s+)*"
+NP_WORDS = r"(?:(?!(?:the|a|an|her|his|their|its)\b|(?-i:[A-Z])[\w-]*['’]s\b)[\w'’-]+\s+){0,3}?"
+ONE_THING = NP_LEAD + NP_WORDS + ANY_GARMENT.pattern
+EVERYTHING = r"(?:\beverything\b|\bit\s+all\b|\ball\s+of\s+it\b)"
+THING = r"(?:%s(?:\s*(?:,\s*(?:and\s+)?|\band\s+)%s)*|%s|\bit\b|\bthem\b)" % (ONE_THING, ONE_THING, EVERYTHING)
+GLUE = r"(?:and|or|but|then|while|as|before|after|again|with|so|too|over|under|for|in|at|to|from|\w+ly)"
+NOUN_LEAD = r"(?:the|a|an|this|that|these|those|its|some|my|your|our|one|(?:her|his|their|(?-i:[A-Z])[\w-]*['’]s)" \
+            r"(?=\s+(?!%s\b)[\w-]))" % GLUE
+WEAR_PART = r"(?:body|hips?|waist|shoulders?|chest|breasts?|torso|legs?|thighs?|knees?|feet|foot|toes|head|face|nose|" \
+            r"ears?|eyes|arms?|wrists?|neck|back|bottom|butt|bum|frame|figure|skin|crotch|groin)"
+TO_FEET = (r"(?:(?:down\s+)?(?:to|around|round|at|past)\s+%s\s+(?:ankles|feet)|down\s+%s\s+legs|to\s+the\s+(?:floor|ground))"
+           % (OWNED, OWNED))
+WAY = (r"(?:down|up|over|past|along|and|then|all|the|way|rest|of|%s|legs?|hips?|thighs?|knees?|ankles?|feet|head|"
+       r"shoulders?|arms?|body|waist|bottom|\w+ly)" % OWNED)
+PATH_NOUN = r"(?:legs?|hips?|thighs?|knees?|ankles?|feet|foot|waist|body|head|shoulders?|arms?|hands?|fingers?|thumbs?|" \
+            r"bottom|butt|back|floor|ground|zipp?er|zip|buttons?|waistband|hem|clasp|hooks?|way|side)"
+OFF_FIRST = re.compile(r"%s\s+off\b|(%s)\s+down\b|%s\s+(?:out\s+of|free\s+(?:of|from))\b|%s\s+((?-i:[A-Z])[\w-]*|her|him|"
+                       r"them)\s+out\s+of\b|%s" % (TAKE, LOWER, ESCAPE, FREE, SHED), re.I)
+OFF_LAST = re.compile(r"%s\s+(%s)\s+((?:%s\s+)*)(off(?![\w-])|down\b|away\b(?!\s+from\b))" % (TAKE, THING, WAY), re.I)
+FLUNG = re.compile(r"%s\s+(%s)\s+(?:\w+ly\s+)?(?:away|aside|across|onto|into|to\s+the\s+(?:floor|ground|side)|over\s+"
+                   r"(?:a|an|the)\b)" % (FLING, THING), re.I)
+LET_FALL = re.compile(r"\blet(?:s|ting)?\s+(%s)\s+(?:\w+ly\s+)?%s" % (THING, DROPS), re.I)
+FALLS = re.compile(r"(%s?(?:[\w'’-]+\s+){0,2}?%s|\bit\b)\s+(?:(?:[\w-]+\s+){1,2}?and\s+)?(?:\w+ly\s+)?(?:%s\s+(?:\w+ly\s+)?"
+                   r"(?:off(?![\w-])|down\b|away\b|%s)|(?:is|are|was|were|gets?|got|has\s+been|have\s+been)\s+(?:\w+ly\s+|"
+                   r"now\s+)?(?:%s\s+)?(?:off(?![\w-])|removed\b|gone\b|missing\b))(?!\s+(?:one|her|his|their)\s+shoulder\b)"
+                   % (LEAD, ANY_GARMENT.pattern, DROPS, TO_FEET, TAKE), re.I)
+WITHOUT = re.compile(r"\bwithout\s+(%s(?:[\w'’-]+\s+){0,2}?%s)\b(?!\s+\w+ing\b)" % (LEAD, ANY_GARMENT.pattern), re.I)
+OFF_PLACE = re.compile(r"\s+(?:of\s+)?(?:the|a|an|this|that)\b(?!\s+(?:floor|ground)\b)", re.I)
+DOWN_AWAY = re.compile(r"\s+(?:%s|%s\s+legs)" % (TO_FEET, OWNED), re.I)
+PRONOUN_THING = re.compile(r"(?:it|them)", re.I)
+WHOLE_THING = re.compile(EVERYTHING, re.I)
+TAKEN_LEAD = re.compile(r"\s*(?:(%s)|\b(it|them)\b)" % EVERYTHING, re.I)
+OVER_HEAD = re.compile(r"(?:%s|%s)\s+(%s)\s+(?:(up|down|back)\s+)?(?:and\s+)?over\s+%s\s+head\b(?!\s+(?:and\s+)?"
+                       r"(?:off|down)\b)" % (TAKE, verb_forms("raise hoist"), THING, OWNED), re.I)
+LOWERED = re.compile(r"(%s?(?:[\w'’-]+\s+){0,2}?%s|\bit\b)\s+(?:is|are|was|were|gets?|got|has\s+been|have\s+been)\s+"
+                     r"(?:(?:now|still|already|\w+ly)\s+)*(?:%s\s+)?(?:all\s+the\s+way\s+)?down\b"
+                     % (LEAD, ANY_GARMENT.pattern, LOWER), re.I)
+LAID = (r"(?:lies|lie|lay|lain|lying|rests?|rested|resting|sits?|sat|sitting|hangs?|hung|hanging|lands?|landed|landing|"
+        r"dangles?|dangled|dangling|draped|folded|crumpled|discarded|tossed|thrown|piled|abandoned|forgotten|left|set|"
+        r"placed|stacked|laid|scattered|strewn|dumped|stuffed|kicked|flung|heaped|(?:lined|balled|bunched)\s+up|"
+        r"ends?\s+up|ended\s+up|remains?|remained|stays?|stayed)")
+STILL = r"(?:(?:now|still|already|just|\w+ly)\s+)*"
+RESTING = r"(?:(?:is|are|was|were|has\s+been|have\s+been)\s+%s(?:%s\s+)?|%s\s+)" % (STILL, LAID, LAID)
+DEF_LEAD = r"(?:the|this|that|its|(?:her|his|their|(?-i:[A-Z])[\w-]*['’]s)(?=\s+(?!%s\b)[\w-]))" % GLUE
+ABSTRACT = r"(?:way|end|middle|light|dark|wind|breeze|sun|sunlight|rain|air|picture|process|mood|meantime|front|centre|" \
+           r"center|style|fashion|shape|state|mirror|spotlight|moonlight)"
+PLACED_AT = re.compile(r"(%s(?:[\w'’-]+\s+){0,2}?%s|\bit\b)\s+%s%s(?:(?:in\s+a\s+(?:heap|pile|ball|bundle)|\w+ly)\s+)*"
+                       r"(?:(?:(?:on|onto|across|over|at|by|beside|under|near|next\s+to|from)\s+%s|(?:in|into|inside)\s+%s"
+                       r"(?!\s+%s\b))\s+(?!(?:[\w-]+\s+){0,2}?%s\b(?!\s+of\b))(?!(?:[\w'’-]+\s+){0,2}?%s)|%s)"
+                       % (OWN_LEAD, ANY_GARMENT.pattern, STILL, RESTING, NOUN_LEAD, DEF_LEAD, ABSTRACT, WEAR_PART,
+                          ANY_GARMENT.pattern, TO_FEET), re.I)
+FASTENED = re.compile(r"%s\s+(?:up\s+)?(%s(?:(?!(?:into|onto|in|on|out|of|to|from|with|under|over|through|around)\b)"
+                      r"[\w'’-]+\s+){0,2}?%s|\bit\b|\bthem\b)" % (FASTEN, LEAD, ANY_GARMENT.pattern), re.I)
+DIAPERED_ON = re.compile(r"\b(?:re-?)?diaper(?:s|ed|ing)\s+((?-i:[A-Z])[\w-]*|her|him|them)\b|\b(?:is|are|was|were|gets?|"
+                         r"got|getting)\s+(?:(?:now|again|\w+ly)\s+)*(?:re-?)?diapered\b", re.I)
+FRAMED = re.compile(r"\b(?:dream(?:s|t|ed|ing)?|imagin(?:es|ed|ing|e)|fantasi[sz](?:es|ed|ing|e)|wish(?:es|ed|ing)?|"
+                    r"pretend(?:s|ed|ing)?|wonder(?:s|ed|ing)?|think(?:s|ing)?|thought|fear(?:s|ed|ing)?|worr(?:y|ies|ied)|"
+                    r"hop(?:es|ed|ing|e)|remember(?:s|ed|ing)?|if|unless|whether)\b", re.I)
+ON_PLACE = re.compile(r"\s+(?:top\b|display\b|%s\s+(?!(?:[\w-]+\s+){0,2}?(?:%s|hands?|fingers?)\b(?!\s+of\b)))"
+                      % (NOUN_LEAD, WEAR_PART), re.I)
+DRESS_OBJECT = re.compile(r"\s+%s\s" % NOUN_LEAD, re.I)
+BARE = re.compile(r"\b(?:(topless|shirtless|bare[- ]?(?:chested|breasted)|(?:naked|nude)\s+(?:from\s+the\s+waist\s+up|"
+                  r"above\s+the\s+waist))|(bottomless|pants?less|bare[- ]?(?:bottomed|assed|arsed)|(?:naked|nude)\s+"
+                  r"(?:from\s+the\s+waist\s+down|below\s+the\s+waist))|(bare[- ]?foot(?:ed)?|shoeless|in\s+(?:(?:her|his|"
+                  r"their)\s+)?bare\s+feet)|(bare[- ]?legged)|((?:stark\s+)?(?:naked|nude|unclothed|undressed)|in\s+the\s+"
+                  r"(?:nude|buff)|in\s+(?:her|his|their)\s+birthday\s+suits?|(?:wearing|wears|wore|has|had)\s+nothing"
+                  r"(?:\s+on)?(?!\s+(?:but|except|under|underneath|beneath)\b)))\b(?![- ]+(?:(?!(?:in|on|at|with|"
+                  r"except|but|save|apart|under|over|and|or|from|to|for|her|his|their|the|a|an)\b)[\w-]+[- ]+){0,2}?%s)"
+                  % ANY_GARMENT.pattern, re.I)
+BARE_REGION = ("chest", "hips", "feet", "legs", "all")
+HEDGED = re.compile(r"(?:\b(?:not|never|no\s+longer|half|nearly|almost|partly|partially|semi|mostly|practically|virtually|"
+                    r"feels?|felt|feeling)\b|n['’]t)(?:\s*-\s*|\s+(?:(?:be|being|been|get|getting|yet|quite|completely|"
+                    r"fully|totally|entirely|stark)\s+)*)$", re.I)
+ATTRIBUTE = re.compile(r"\b(?:the|a|an|her|his|their|its|(?-i:[A-Z])[\w-]*['’]s)\s+((?:[\w-]+\s+)?)$", re.I)
+BODY_AFTER = re.compile(r"\s+(?:[\w-]+\s+)?(?:body|form|figure|skin|self|torso|frame|breasts|chest|back|legs|feet|bottom|"
+                        r"butt)\b", re.I)
+OTHER_THING = re.compile(r"\b(?:the|a|an|her|his|their|its|my|your|this|that|(?-i:[A-Z])[\w-]*['’]s)\s+"
+                         r"(?!(?:[\w-]+\s+){0,2}?%s\b)(?!(?:[\w'’-]+\s+){0,3}?%s)[\w-]+" % (PATH_NOUN, ANY_GARMENT.pattern),
+                         re.I)
+THING_JOIN = re.compile(r"\s*(?:,\s*(?:and\s+)?|and\s+)%s%s" % (NP_LEAD, NP_WORDS), re.I)
+THING_LEAD = re.compile(r"%s%s%s$" % (LEAD, NP_LEAD, NP_WORDS), re.I)
+STRIP = r"(?:strips?|stripped|stripping)"
+WHOM = r"(?:(?-i:[A-Z])[\w-]*|her|him|them)"
+NAKED = re.compile(r"\b%s(?:\s+(?:naked|down|bare|nude))?\b(?!\s+(?:off\b|to\b|down\b|(?:the|a|an|this|that)\b|(?:her|his|"
+                   r"their)\s+(?:[\w-]+\s+){0,2}?%s|%s\s+(?:out\s+of|(?:down\s+)?to)\b))|\bundress(?:es|ed|ing)?\b(?!\s+"
+                   r"(?:down\s+)?to\b)|\b(?:%s\s+(?:%s\s+)?(?:down\s+)?|down\s+)to\s+nothing\b"
+                   % (STRIP, ANY_GARMENT.pattern, WHOM, STRIP, WHOM), re.I)
+ON_VERB = re.compile(r"\b(?:(?:puts?|putting|pulls?|pulled|pulling|slips?|slipped|slipping|tugs?|tugged)\s+on|(?:%s|"
+                     r"changes?|changed|changing|squeezes?|squeezed|squeezing)\s+(?:back\s+)?into|%s\s+((?-i:[A-Z])[\w-]*|"
+                     r"her|him|them)\s+(?:back\s+)?into|dresses\s+(?:herself\s+|himself\s+)?in|(?:pulls?|pulled|tugs?|"
+                     r"tugged)\s+up|wears|is\s+wearing|has\s+on|dressed\s+in)\b(?!\s+(?:no|nothing)\b)" % (ESCAPE, FREE),
                      re.I)
+NOT_WORN = re.compile(r"(?:\b(?:not|no\s+longer|never)|n['’]t)\s+(?:wearing|wears?|wore|ha(?:ve|s|d)\s+on)\s+(?:any\s+)?|"
+                      r"\b(?:wears?|wearing|wore|has|had)\s+no\s+", re.I)
+PRESENT = r"(?:\b(?:is|are|was|were|be|being|left|(?:comes?|came|steps?|stepped)\s+out|(?:ends?|ended|ending)\s+up)\b|" \
+          r"%s)" % verb_forms("stand/stood sit+/sat lie/lay/lying kneel/knelt wait walk pose dance remain stay appear "
+                              "emerge lounge pace parade strut+ crawl toddle waddle wander")
+SHOWN_IN = re.compile(r"(?:%s\s+(?:(?:there|here|around|about|alone|now|still|\w+ly|(?:on|in|at|by)\s+(?:the|a|an|her|his|"
+                      r"their)\s+[\w-]+)\s+)*|,\s*(?:(?:now|still|only|just)\s+)?)in\s+(?=(?:her|his|their|(?-i:[A-Z])[\w-]*"
+                      r"['’]s)\s)" % PRESENT, re.I)
+NEW_THING = re.compile(r"(?:a|an|some|another|new|fresh|clean)\b", re.I)
+WORD = re.compile(r"[\w'’-]+")
+MODIFIER_BEFORE = re.compile(r"\b(?:the|a|an|its|her|his|their|my|your|(?-i:[A-Z])[\w-]*['’]s)\s+(?:(?!\w+ly\b)[\w-]+\s+)?$",
+                             re.I)
+MODIFIER_AFTER = re.compile(r"\s+%s" % ANY_GARMENT.pattern, re.I)
 ON_TO = re.compile(r"\b(?:puts?|put|putting|slips?|slipped|tapes?|taped|straps?|strapped|pulls?|pulled)\s+((?:[\w'’-]+\s+)"
                    r"{1,5}?)(?:back\s+)?on(?:to)?\b", re.I)
-DRESSED = re.compile(r"\b(?:gets?|got)\s+dressed\b|\bdresses\b(?!\s+in)", re.I)
-ONLY = re.compile(r"\b(?:wearing|wears|in|down\s+to|strips?\s+(?:down\s+)?to)\s+(?:only|nothing\s+but|just)\s+", re.I)
+ON_UP = re.compile(r"%s\s+(%s)\s+(?:back\s+)?up\b" % (RAISE, THING), re.I)
+DRESSED_AS = r"\s+(?:as|like)\b|\s+in\s+(?:[\w'’-]+\s+){0,4}?%s" % ANY_GARMENT.pattern
+GET_DRESSED = re.compile(r"\b(?:gets?|got|getting|is|are|was|were)\s+(?:(?:now|fully|completely|properly|already|back|"
+                         r"all)\s+)*dressed\b(?!%s)" % DRESSED_AS, re.I)
+DRESS_VERB = re.compile(r"\bdress(?:es|ed)\b(?!%s)" % DRESSED_AS, re.I)
+ONLY = re.compile(r"\b(?:(?:wearing|wears|in|down\s+to)\s+(?:only|nothing\s+but|just)|(?:%s|undress(?:es|ed|ing)?)\s+"
+                  r"(?:(%s)\s+)?(?:down\s+)?to(?:\s+(?:only|nothing\s+but|just))?|(?:everything|(?:all\s+(?:of\s+)?)?(?:her|"
+                  r"his|their)\s+clothes|naked|nude)\s*,?\s+(?:but(?:\s+for)?|except(?:\s+for)?|apart\s+from|other\s+than|"
+                  r"save\s+for))\s+" % (STRIP, WHOM), re.I)
 BODY_PART = r"(?:wrists?|hands?|arms?|ankles?|feet|legs?|mouth|lips|eyes|head|face|neck)"
 BONDS = r"(?:(?:hand)?cuffs|shackles|manacles|chains?|ropes?|restraints|bonds|zip[- ]?ties|straps|tape)"
 BIND = re.compile(r"\b(?:ties|tie|tied|tying|binds?|bound|binding|tapes?|taped|taping|cuffs?|cuffed|cuffing|handcuffs?|"
@@ -1371,14 +1553,16 @@ SET_FREE = re.compile(r"\b(?:cuts?|sets?)\s+((?:\S+\s+){1,2}?)(?:loose|free)\b",
 BELT_ON = re.compile(r"\b(?:locks?|locked|puts?|put|fastens?|fastened|snaps?|snapped|clicks?|clicked|straps?|strapped|"
                      r"wears?|wearing|is\s+in)\b", re.I)
 BELT_OFF = re.compile(r"\b(?:unlocks?|unlocked|removes?|removed|takes?\s+off|took\s+off|unfastens?|unfastened)\b", re.I)
-SIT = re.compile(r"\b(?:sits?|sat|sitting)\b(?:\s+(?:back\s+)?(?:down|up))?(?:\s+((?:on|in|at)\s+the\s+(?:[\w-]+\s+)?"
-                 r"[\w-]+))?", re.I)
+FUNCTION = r"(?:of|next|to|with|and|or|but|beside|by|near|while|as|in|on|at|for|from|then|so|until|when|before|after)\b"
+SPOT_NOUN = r"(?:(?!%s)[\w-]+\s+)?(?!%s|\w+ly\b)[\w-]+" % (FUNCTION, FUNCTION)
+SPOT = r"%s(?:\s+of\s+(?:the|a|an|her|his|their)\s+%s)?" % (SPOT_NOUN, SPOT_NOUN)
+SIT = re.compile(r"\b(?:sits?|sat|sitting)\b(?:\s+(?:back\s+)?(?:down|up))?(?:\s+((?:on|in|at)\s+the\s+%s))?" % SPOT, re.I)
 STAND = re.compile(r"\b(?:stands?\s+up|stood\s+up|gets?\s+up|got\s+up|jumps?\s+up|jumped\s+up|gets?\s+to\s+(?:her|his|"
                    r"their)\s+feet|straighten(?:s|ed)?\s+(?:back\s+)?up)\b|\b(?:rises|(?-i:rose))(?=\s+(?:up|from|to|and|"
                    r"slowly|quickly)\b|\s*[.,;!?])", re.I)
 LIE = re.compile(r"\b(?:(?:lies|lay|lays|lying)\s+(?:back\s+)?down\b|(?:lies|lay|lying)(?:\s+back)?(?=\s+(?:in\s+bed|"
-                 r"(?:on|in)\s+(?:the|a|her|his|their)\s)))(?:\s+(in\s+bed|(?:on|in)\s+(?:the|a|her|his|their)\s+"
-                 r"(?:[\w-]+\s+)?[\w-]+))?", re.I)
+                 r"(?:on|in)\s+(?:the|a|her|his|their)\s)))(?:\s+(in\s+bed|(?:on|in)\s+(?:the|a|her|his|their)\s+%s))?"
+                 % SPOT, re.I)
 THING_SAID = re.compile(r"(?:^|(?<=[\s,;]))(?:a|an|the|this|that|its|her|his|their|(?-i:[A-Z])[\w-]*['’]s)\s+"
                         r"(?:(?!(?:and|then|or|to)\b)[\w-]+\s+){1,2}(?:(?:is|was|still)\s+)?$", re.I)
 COUNTED = ("do does did doing some more few many several a one two three four five six seven eight nine ten eleven "
@@ -1387,7 +1571,7 @@ SQUAT = re.compile("".join(r"(?<!\b%s )" % w for w in COUNTED) + r"(?<!\d )\b(?:
                    r"(?:\w+\s+)?(?:reps?|sets?)\b)|\b(?:in|into)\s+a\s+(?:[\w-]+\s+)?squat\b", re.I)
 CROUCH = re.compile(r"\b(?:crouch(?:es|ed|ing)?|hunch(?:es|ed)?\s+down)\b", re.I)
 BEND_OVER = re.compile(r"\b(?:bends?|bent|bending)\s+(?:(?:herself|himself|themselves)\s+)?(over\s+"
-                       r"(?:the|a|her|his|their)\s+(?:[\w-]+\s+)?[\w-]+)", re.I)
+                       r"(?:the|a|her|his|their)\s+%s)" % SPOT, re.I)
 ALL_FOURS = re.compile(r"\bon\s+all\s+fours\b|\bon(?:to)?\s+(?:her|his|their)\s+hands\s+and\s+knees\b", re.I)
 KNEEL = re.compile(r"\b(?:kneels?|knelt|kneeling|gets?\s+on\s+(?:her|his|their)\s+knees|drops?\s+to\s+(?:her|his|their)\s+"
                    r"knees)\b", re.I)
@@ -1442,27 +1626,98 @@ def setting(**values):
     return lambda s, p: replace(s, **values)
 
 
+def described(s, p):
+    return list(dict.fromkeys(garment_names(p.description) + [n for a in s.added for n in garment_names(a)]))
+
+
+def headed(worn, said):
+    return worn != said and worn.endswith(said) and KIND.get(worn) == KIND.get(said)
+
+
+def meant(name, have):
+    if name in have or name in WHOLE_OUTFIT:
+        return [name]
+    family = [g for g in have if name in FAMILY and FAMILY.get(g) == FAMILY[name]]
+    named = [g for g in have if headed(g, name)]
+    return (family or named)[:1] or [g for g in have if g in UMBRELLA.get(name, ())] or [name]
+
+
 def off(names):
     def change(s, p):
-        whole = any(n in WHOLE_OUTFIT for n in names)
-        gone = tuple(n for n in names if n not in s.removed and n not in WHOLE_OUTFIT)
-        added = tuple(a for a in s.added if not any(n in garment_names(a) for n in names))
+        have = [g for g in described(s, p) if g not in s.removed]
+        names_now = list(dict.fromkeys(m for n in names for m in meant(n, have)))
+        whole = any(n in WHOLE_OUTFIT for n in names_now)
+        gone = tuple(n for n in names_now if n not in s.removed and n not in WHOLE_OUTFIT)
+        added = tuple(a for a in s.added if not any(n in garment_names(a) for n in names_now))
         return replace(s, removed=s.removed + gone, added=added, naked=s.naked or whole)
     return change
 
 
+def undressed(s, p):
+    if not s.naked:
+        return s
+    gone = tuple(g for g in described(s, p) if g not in s.removed and g not in LOCKED_ON)
+    return replace(s, removed=s.removed + gone, added=(), naked=False)
+
+
 def on(phrases):
     def change(s, p):
-        names = {n for x in phrases for n in garment_names(x)}
-        new = tuple(x for x in phrases if x not in s.added and not names_any(p.description, garment_names(x)))
-        return replace(s, removed=tuple(r for r in s.removed if r not in names), added=s.added + new, naked=False)
+        if any(n in WHOLE_OUTFIT for x in phrases for n in garment_names(x)):
+            return replace(s, removed=(), naked=False)
+        s = undressed(s, p)
+        have = described(s, p)
+        same = [x for x in phrases if not NEW_THING.match(x)]
+        back = {n for x in phrases for n in garment_names(x)} | {
+            m for x in same for n in garment_names(x) for m in meant(n, s.removed)}
+        new = tuple(x for x in phrases if x not in s.added and not names_any(p.description, garment_names(x))
+                    and not (x in same and any(m in have for n in garment_names(x) for m in meant(n, have))))
+        return replace(s, removed=tuple(r for r in s.removed if r not in back), added=s.added + new)
+    return change
+
+
+def shown(names):
+    def change(s, p):
+        have = [g for g in described(s, p) if g not in s.removed]
+        keep = {m for n in names for m in meant(n, have)}
+        regions = {"diaper" if DIAPER.search(n) else UNDER_REGION[n] for n in keep if n in UNDER_REGION}
+        gone = [g for g in have if g not in keep and g not in LOCKED_ON and g not in WHOLE_OUTFIT
+                and any(covers_part(g, r) for r in regions)]
+        return off(gone)(s, p) if gone else s
+    return change
+
+
+def bare(region):
+    def change(s, p):
+        if region == "all":
+            return replace(s, naked=True)
+        have = [g for g in described(s, p) if g not in s.removed and g not in LOCKED_ON and g not in WHOLE_OUTFIT]
+        names = [g for g in have if (KIND.get(g) == "shoes" if region == "feet" else
+                                     region in COVERS.get(g, ()) or UNDER_REGION.get(g) == region)]
+        return off(names)(s, p) if names else s
+    return change
+
+
+def fastened(names):
+    def change(s, p):
+        have = described(s, p)
+        back = any(m in have and (s.naked or m in s.removed) for n in names for m in meant(n, have))
+        return on(names)(s, p) if back else s
+    return change
+
+
+def toggled(names):
+    def change(s, p):
+        have = [g for g in described(s, p) if g not in s.removed]
+        worn_now = not s.naked and any(m in have for n in names for m in meant(n, have))
+        return (off if worn_now else on)(names)(s, p)
     return change
 
 
 def only(names):
     def change(s, p):
-        have = set(garment_names(p.description)) | {n for a in s.added for n in garment_names(a)}
-        gone = tuple(w for w in sorted(have) if w not in names and w not in s.removed and w not in LOCKED_ON)
+        have = described(s, p)
+        keep = {m for n in names for m in meant(n, have)}
+        gone = tuple(w for w in sorted(have) if w not in keep and w not in s.removed and w not in LOCKED_ON)
         return replace(s, removed=s.removed + gone, naked=False)
     return change
 
@@ -1497,6 +1752,7 @@ class Reader:
         self.shots = 0
         self.seen = []
         self.subjects = []
+        self.last_shot = ("", [])
 
     def refs(self, plain):
         found = []
@@ -1607,39 +1863,106 @@ class Reader:
         def now(p):
             return self.status_at(p, found, len(plain) + 1)
 
+        def verbs(pattern, a, b):
+            return [m for m in pattern.finditer(plain, a, b) if not self.modifier(plain, a, m.start())]
+
         for a, b in sentences(plain):
-            for m in OFF_VERB.finditer(plain, a, b):
-                names, owner = self.listed(plain, refs, m.end(), b)
-                if names and not (re.search(r"\bdown$", m.group(0), re.I) and all(n in OPEN for n in names)):
+            for m in verbs(OFF_FIRST, a, b):
+                names, owner = self.taken(plain, refs, m.end(), b)
+                if m.group(2):
+                    owner = self.target(refs, m.start(2), m.end(2), crowd)
+                if names and not (m.group(1) and all(n in OPEN for n in names)):
                     add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd), off(names))
-            for m in OFF_AFTER.finditer(plain, a, b):
-                names = [n for n in garment_names(m.group(1)) if n not in LOCKED_ON]
-                if names and not (m.group(0).lower().endswith("down") and all(n in OPEN for n in names)):
-                    who = self.target(refs, m.start(1), m.end(1), crowd) or self.doers(plain, refs, a, m.start(), crowd)
-                    add(m.start(), who, off(names))
-            for m in FALLS_OFF.finditer(plain, a, b):
-                who = self.target(refs, max(a, m.start() - 30), m.start(), crowd)
-                add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), off([singular(m.group(1))]))
-            for m in NAKED.finditer(plain, a, b):
-                who = self.target(refs, m.end(), min(b, m.end() + 12), crowd)
+            for m in verbs(OFF_LAST, a, b):
+                names, owner = self.thing(plain, refs, m.start(1), m.end(1))
+                down = m.group(3).lower() == "down"
+                if not names or (not down and OFF_PLACE.match(plain, m.end())) or (
+                        down and all(n in OPEN for n in names) and not DOWN_AWAY.match(plain, m.end())):
+                    continue
+                add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd), off(names))
+            for pattern in (FLUNG, LET_FALL):
+                for m in verbs(pattern, a, b):
+                    names, owner = self.thing(plain, refs, m.start(1), m.end(1))
+                    if names:
+                        add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd), off(names))
+            for pattern in (FALLS, WITHOUT, LOWERED, PLACED_AT):
+                for m in pattern.finditer(plain, a, b):
+                    names, owner = self.thing(plain, refs, m.start(1), m.end(1))
+                    who = owner or self.target(refs, max(a, m.start() - 30), m.start(), crowd)
+                    if names and not (pattern is LOWERED and all(n in OPEN for n in names)) and not (
+                            pattern is PLACED_AT and several(m.group(1))):
+                        add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), off(names))
+            for m in verbs(OVER_HEAD, a, b):
+                names, owner = self.thing(plain, refs, m.start(1), m.end(1))
+                way = (m.group(2) or "").lower()
+                if names:
+                    add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd),
+                        on(names) if way in ("down", "back") else off(names) if way == "up" else toggled(names))
+            for m in verbs(NAKED, a, b):
+                who = self.target(refs, m.start() + 1, m.end(), crowd) or self.next_person(plain, refs, m.end(), crowd)
                 add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), setting(naked=True))
+            for m in verbs(BARE, a, b):
+                who = self.bare_person(plain, refs, a, b, m, crowd)
+                region = BARE_REGION[next(i for i in range(5) if m.group(i + 1))]
+                add(m.start(), who, bare(region))
             for m in ONLY.finditer(plain, a, b):
                 names, _ = self.listed(plain, refs, m.end(), b)
+                who = self.target(refs, m.start(1), m.end(1), crowd) if m.group(1) else []
                 if names:
-                    add(m.start(), self.doers(plain, refs, a, m.start(), crowd), only(names))
-            for m in DRESSED.finditer(plain, a, b):
+                    add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), only(names))
+            for m in verbs(FASTENED, a, b):
+                names, owner = self.thing(plain, refs, m.start(1), m.end(1))
+                if names:
+                    add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd), fastened(names))
+            for m in verbs(DIAPERED_ON, a, b):
+                who = self.target(refs, m.start(1), m.end(1), crowd) if m.group(1) else []
+                add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), on(["diaper"]))
+            for m in GET_DRESSED.finditer(plain, a, b):
                 add(m.start(), self.doers(plain, refs, a, m.start(), crowd), setting(removed=(), naked=False))
-            for m in ON_VERB.finditer(plain, a, b):
-                phrases = self.phrases(plain, m.end(), b)
+            for m in verbs(DRESS_VERB, a, b):
+                doer = self.actor(plain, refs, a, m.start(), crowd)
+                if doer and not DRESS_OBJECT.match(plain, m.end()):
+                    add(m.start(), self.next_person(plain, refs, m.end(), crowd, doer) or doer,
+                        setting(removed=(), naked=False))
+            for m in verbs(ON_VERB, a, b):
+                lead = TAKEN_LEAD.match(plain[:b], m.end())
+                into = m.group(0).lower().endswith("into")
+                if into and lead and lead.group(2):
+                    phrases = self.antecedent(plain, refs, lead.start(2), lead.group(2).lower() == "them")[0]
+                else:
+                    phrases = self.phrases(plain, m.end(), b)
                 lifted = m.group(0).lower().endswith("up")
                 if phrases and not (lifted and all(garment_names(x)[0] in OPEN for x in phrases)):
                     who = self.target(refs, m.end(), min(b, m.end() + 40), crowd) if lifted else []
+                    if m.group(1):
+                        who = self.target(refs, m.start(1), m.end(1), crowd)
                     add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), on(phrases))
-            for m in ON_TO.finditer(plain, a, b):
-                phrases = [x for x in self.phrases(plain, m.start(1), m.end(1)) if not CHASTITY.search(x)]
+            for m in NOT_WORN.finditer(plain, a, b):
+                names, owner = self.listed(plain, refs, m.end(), b)
+                if names:
+                    add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd), off(names))
+            for m in SHOWN_IN.finditer(plain, a, b):
+                names, owner = self.listed(plain, refs, m.end(), b)
+                if any(n in UNDER_REGION and n not in LOCKED_ON for n in names):
+                    before = [r for r in refs if a <= r.start < m.start() and r.kind != "talked"]
+                    who = [before[-1].person] if before and before[-1].person else []
+                    add(m.start(), who or self.doers(plain, refs, a, m.start(), crowd), shown(names))
+            for m in verbs(ON_TO, a, b):
+                if ON_PLACE.match(plain, m.end()):
+                    continue
+                words = m.group(1).strip()
+                if PRONOUN_THING.fullmatch(words):
+                    phrases, owner = self.antecedent(plain, refs, m.start(1), words.lower() == "them")[0], []
+                else:
+                    phrases = [x for x in self.phrases(plain, m.start(1), m.end(1)) if not CHASTITY.search(x)]
+                    owner = self.thing(plain, refs, m.start(1), m.end(1))[1]
                 if phrases:
                     doer = self.doers(plain, refs, a, m.start(), crowd)
-                    add(m.start(), self.target(refs, m.end(), b, crowd, doer) or doer, on(phrases))
+                    add(m.start(), self.next_person(plain, refs, m.end(), crowd, doer) or owner or doer, on(phrases))
+            for m in verbs(ON_UP, a, b):
+                names, owner = self.thing(plain, refs, m.start(1), m.end(1))
+                if names and not all(n in OPEN for n in names):
+                    add(m.start(), owner or self.doers(plain, refs, a, m.start(), crowd), on(names))
             self.restraints(plain, refs, a, b, crowd, add, now)
             self.locked(plain, refs, a, b, crowd, add, now)
             self.poses(plain, refs, a, b, crowd, add)
@@ -1649,7 +1972,10 @@ class Reader:
         names, stop, at = [], pos, pos
         for sep in list(LIST_SPLIT.finditer(plain, pos, end)) + [None]:
             piece = plain[at:sep.start() if sep else end]
-            found = [n for n in garment_names(piece) if n not in LOCKED_ON]
+            item = LIST_ITEM.match(piece)
+            if item and names and not LIST_GOES_ON.match(piece, item.end()):
+                break
+            found = [n for n in garment_names(item.group(0)) if n not in LOCKED_ON] if item else []
             if not found and piece.strip():
                 break
             names, stop = names + found, (sep.start() if sep else end)
@@ -1657,6 +1983,63 @@ class Reader:
                 break
             at = sep.end()
         return names, [r.person for r in refs if pos <= r.start < stop and r.kind in ("possessive", "name")][:1]
+
+    def taken(self, plain, refs, pos, end):
+        lead = TAKEN_LEAD.match(plain[:end], pos)
+        if lead and lead.group(1):
+            return ["clothes"], []
+        if lead:
+            return self.antecedent(plain, refs, lead.start(2), lead.group(2).lower() == "them")
+        return self.listed(plain, refs, pos, end)
+
+    def modifier(self, plain, a, pos):
+        word = WORD.match(plain, pos)
+        return bool(word and MODIFIER_BEFORE.search(plain, a, pos) and MODIFIER_AFTER.match(plain, word.end()))
+
+    def next_person(self, plain, refs, pos, crowd, skip=()):
+        at = re.compile(r"\s*").match(plain, pos).end()
+        return self.target([r for r in refs if r.kind != "talked"], at, at + 1, crowd, skip)
+
+    def bare_person(self, plain, refs, a, b, m, crowd):
+        if HEDGED.search(plain, a, m.start()) or FRAMED.search(plain, a, m.start()):
+            return []
+        lead = ATTRIBUTE.search(plain, a, m.start())
+        before = [r for r in refs if a <= r.start < m.start() and r.kind != "talked"]
+        if lead and not (before and before[-1].start >= lead.start() and before[-1].kind == "object"):
+            if BODY_AFTER.match(plain, m.end()):
+                return [r.person for r in before if r.start >= lead.start() and r.kind == "possessive"][-1:]
+            if not lead.group(1):
+                return self.next_person(plain, refs, m.end(), crowd)
+        if before:
+            return [before[-1].person] if before[-1].person else list(crowd)
+        return self.target(refs, m.end(), b, crowd)
+
+    def thing(self, plain, refs, start, end):
+        words = plain[start:end].strip()
+        if WHOLE_THING.fullmatch(words):
+            return ["clothes"], []
+        if PRONOUN_THING.fullmatch(words):
+            return self.antecedent(plain, refs, start, words.lower() == "them")
+        names = [n for n in garment_names(words) if n not in LOCKED_ON]
+        return names, [r.person for r in refs if start <= r.start < end and r.kind in ("possessive", "name")][:1]
+
+    def antecedent(self, plain, refs, pos, many, earlier=True):
+        starts = [s for s, _ in sentences(plain) if s <= pos]
+        begin = starts[-2] if len(starts) > 1 else 0
+        found = list(ANY_GARMENT.finditer(plain, begin, pos))
+        if not found and earlier and len(starts) <= 1 and not OTHER_THING.search(plain[:pos]):
+            last, last_refs = self.last_shot
+            return self.antecedent(last, last_refs, len(last), many, False)
+        if not found or OTHER_THING.search(plain[found[-1].end():pos]):
+            return [], []
+        first = len(found) - 1
+        while many and first and THING_JOIN.fullmatch(plain, found[first - 1].end(), found[first].start()):
+            first -= 1
+        lead = THING_LEAD.search(plain[begin:found[first].start()])
+        start = begin + lead.start() if lead else found[first].start()
+        names = [n for m in found[first:] for n in garment_names(m.group(0)) if n not in LOCKED_ON]
+        return names, [r.person for r in refs if start <= r.start < found[first].start()
+                       and r.kind in ("possessive", "name")][-1:]
 
     def phrases(self, plain, pos, end):
         out = []
@@ -2001,6 +2384,7 @@ class Reader:
         self.on_screen = [p for p in crowd if p not in leaving]
         self.states = end
         self.shots += 1
+        self.last_shot = (plain, refs)
         return Facts(shot=shot, present=present, off=[p for p in speakers if p not in present], lines=lines, items=items,
                      start=start, end=end, view=view, sounds=sounds, moves=moves, close=close, close_on=close_on,
                      moving=list(dict.fromkeys(moving)), turns=turns)
