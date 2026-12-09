@@ -1,5 +1,3 @@
-"""How long the action written in a shot takes to play out on screen, so the shot leaves time to finish it: a walk
-across the room needs more time than a nod, and someone sitting at a table needs none at all."""
 import re
 
 from . import story
@@ -12,8 +10,6 @@ HOLD = 0.0
 
 
 def forms(words):
-    """A pattern for every form of each verb: 'walk' -> walk, walks, walked, walking. A trailing + doubles the last
-    letter (nod+ -> nodded, nodding); irregular forms follow a slash (sit+/sat)."""
     out = []
     for word in words.split():
         base, *extra = word.split("/")
@@ -90,10 +86,6 @@ UNKNOWN_ACTION = re.compile(r"^(?:[A-Z][\w'-]*\s+)?(?:\w+ly\s+)?(?!(?:his|hers|i
 
 
 def beats(text):
-    """The actions in `text` as (words, seconds), in order, with quotes and the speaking verbs that go with them left
-    out (the spoken words get their own time; a laugh or a sigh on its own still counts). A QUOTED mark stands for a
-    quote cut off at the edge of `text`. An action this list doesn't know still gets a little time when its clause
-    reads like someone doing something; things done while something else happens get none of their own."""
     text = story.TAG.sub(" ", text or "")
     text = story.QUOTE.sub(QUOTED, text)
     text = SAYS_BEFORE.sub(" ", text)
@@ -130,8 +122,6 @@ def seconds(text):
 
 
 def parts(text, lines):
-    """Seconds of action before the first spoken line, between the lines and after the last one. `lines` are
-    story.Line objects (their start and end are places in `text`); without lines everything counts as before."""
     lines = sorted(lines, key=lambda line: line.start)
     if not lines:
         return seconds(text), 0.0, 0.0

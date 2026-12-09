@@ -21,8 +21,6 @@ TALK_RATE = 2.6
 LINE_RATE = TALK_RATE
 LINE_PAD = 0.3
 PLAN_RATE = 2.8
-PACE_LOW = 2.2
-PACE_HIGH = 4.5
 BETWEEN_LINES = 0.3
 DIALOGUE_SHORTEST = 1.5
 SILENT_SHORTEST = 3.0
@@ -53,13 +51,13 @@ TAIL_TRIES = 2
 TAIL_SEED = 3000
 TAIL_LEAD = 0.1
 PATCH_SEED = 4000
+SEED_STEP = 100
 PORTRAIT_SEED = 5000
 PORTRAIT_SECONDS = 2.0
 PORTRAIT_RATIO = (9, 16)
 PORTRAIT_STEP = 3
 PATCH_TRIES = 3
 SILENT_PATCH_TRIES = 1
-REMOVE_PASSES = 2
 TOKEN_FRAMES = (1, 4, 4, 4, 4)
 TAIL_STRONG = 0.8
 TAIL_GAP = 3
@@ -154,6 +152,14 @@ class Look:
 
 
 @dataclass
+class Take:
+    video: object
+    wave: object
+    rate: int
+    audio: object
+
+
+@dataclass
 class ShotRecord:
     number: int
     made: int
@@ -164,7 +170,6 @@ class ShotRecord:
     speakers: list
     gagged: list
     view: str
-    sound: str
     took: float
     back: int
     color: bool
@@ -176,7 +181,6 @@ class ShotRecord:
     inset_opening: str = ""
     hushed: str = ""
     ending: str = ""
-    trimmed: str = ""
     restart: str = ""
 
 
@@ -186,11 +190,9 @@ class Report:
     height: int = 0
     canvas: str = ""
     pictures: str = ""
-    hearing: str = ""
     notes: list = field(default_factory=list)
     shots: list = field(default_factory=list)
     texts: list = field(default_factory=list)
-    downloads: list = field(default_factory=list)
 
 
 def whole(value):
@@ -225,27 +227,22 @@ def word_count(text):
     return len(re.findall(r"[\w']+", text or ""))
 
 
-def talk_seconds(lines, pace=PLAN_RATE):
-    return sum(word_count(line) for line in lines) / pace + BETWEEN_LINES * (len(lines) - 1)
+def talk_seconds(lines):
+    return sum(word_count(line) for line in lines) / PLAN_RATE + BETWEEN_LINES * (len(lines) - 1)
 
 
-def needed_seconds(shot, written, pace=PLAN_RATE):
-    """How long the shot's action and lines take to play out (timing.py gives each action its time: a nod is quick,
-    a walk across the room is not). With lines: a moment's lead-in, the action before the first line, the lines at
-    the speaking pace with any action between them, the action after the last line and a short tail. Without
-    lines: the action with a little room at each end. Spare time beyond this is what H3 fills with talk nobody
-    wrote, so the shot gets the time its action needs and no more."""
+def needed_seconds(shot, written):
     before, between, after = timing.parts(shot.text, written.spoken)
     if not written.spoken:
         return max(SILENT_SHORTEST, before + SETTLE)
     lines = [line.words for line in written.spoken]
-    return LEAD_IN + before + talk_seconds(lines, pace) + between + after + LINE_TAIL
+    return LEAD_IN + before + talk_seconds(lines) + between + after + LINE_TAIL
 
 
-def frames_of(shot, written, longest, pace=PLAN_RATE):
+def frames_of(shot, written, longest):
     if shot.seconds:
         return frames_for(min(LONGEST, max(SHORTEST, shot.seconds)))
-    wanted = needed_seconds(shot, written, pace)
+    wanted = needed_seconds(shot, written)
     if not written.spoken:
         return min(frames_for(wanted), longest_frames(longest))
     least = (wanted - LINE_TAIL + TRIM_LEAST) * FPS
@@ -253,11 +250,6 @@ def frames_of(shot, written, longest, pace=PLAN_RATE):
     if frames < least:
         frames += 17
     return min(max(frames, snap(DIALOGUE_SHORTEST * FPS)), longest_frames(longest))
-
-
-def action_after(item):
-    """Seconds of action written after the shot's last spoken line (Mia nods, Jon waves)."""
-    return timing.parts(item.shot.text, item.written.spoken)[2] if item.written.spoken else 0.0
 
 
 def snap_side(value):
@@ -306,7 +298,6 @@ def fit_reference(image, width, height):
 
 
 def has_face(image):
-    """Whether OpenCV's face finder sees a face in the picture; False without OpenCV."""
     try:
         import cv2
     except ImportError:
@@ -325,8 +316,6 @@ def with_values(conditioning, values):
 
 
 def sampler_seed(seed):
-    """A seed the sampler can take: the run's seed plus a shot's, try's or picture's step, wrapped into 64 bits, so a
-    seed typed near the top of the seed box still works for every later shot and try."""
     return seed % (1 << 64)
 
 
@@ -344,8 +333,6 @@ def comfy_sample(model, positive, negative, video_shape, audio_shape, settings, 
 
 
 def comfy_sample_patch(model, positive, negative, video, audio, video_mask, audio_mask, settings, seed):
-    """Make a take again only where the masks are 1, picture and sound together; everything else is handed to H3 as
-    it was made and kept exactly."""
     import comfy.model_management
     import comfy.nested_tensor
     import nodes
@@ -361,7 +348,6 @@ def comfy_sample_patch(model, positive, negative, video, audio, video_mask, audi
 
 
 def latent_starts(count):
-    """Picture frame each video latent starts at (H3 packs 1, 4, 4, 4, 4 frames per latent), plus the end."""
     starts = [0]
     for k in range(count):
         starts.append(starts[-1] + TOKEN_FRAMES[k % len(TOKEN_FRAMES)])
@@ -369,8 +355,6 @@ def latent_starts(count):
 
 
 def patch_masks(video_shape, audio_shape, spans, audio_spans=None):
-    """Masks that are 1 over the stretches to make again: video latents touching a stretch (never the first, the
-    frame the shot opens on) and audio latents inside it."""
     count = video_shape[2]
     starts = latent_starts(count)
     video = torch.zeros([1, 1] + list(video_shape[2:]))
@@ -426,7 +410,6 @@ class H3:
         return self.sampler(self.model, positive, negative, video_shape, audio_shape, settings, seed)
 
     def sample_patch(self, positive, negative, settings, seed, take, spans, audio_spans=None):
-        """Make `take` again only over `spans` (seconds), picture and sound together; returns new latents."""
         video_mask, audio_mask = patch_masks(take.video.shape, take.audio.shape, spans, audio_spans)
         return self.patcher(self.model, positive, negative, take.video, take.audio, video_mask, audio_mask, settings,
                             seed)
@@ -531,7 +514,6 @@ def lead_in(h3, positive, negative, settings, seed, pictures, check):
 
 
 def picture_boxes(frame_h, frame_w, picture_h, picture_w):
-    """The fits likeness uses, plus the whole picture shown smaller in the middle of the frame."""
     boxes = fits(frame_h, frame_w, picture_h, picture_w)
     (y0, y1, x0, x1), whole_picture = boxes[2]
     for s in SMALLER:
@@ -542,8 +524,6 @@ def picture_boxes(frame_h, frame_w, picture_h, picture_w):
 
 
 def reference_scores(frames, pictures, chunk=24):
-    """How much each frame looks like the closest reference picture: filling the frame, cropped, letterboxed or shown
-    smaller in the middle. Frames are shrunk once per chunk, so long full-size shots stay quick."""
     count, height, width = frames.shape[0], frames.shape[1], frames.shape[2]
     scale = min(1.0, WORK_SIDE / max(height, width))
     wh, ww = max(1, whole(height * scale)), max(1, whole(width * scale))
@@ -563,10 +543,6 @@ def reference_scores(frames, pictures, chunk=24):
 
 
 def end_check(frames, pictures, seconds=TAIL_SECONDS):
-    """Where H3 cut, faded or zoomed to one of the reference pictures at the end of a shot (like the product shot at
-    the end of an advert), however long it holds it. Returns (first frame to drop or None, closest a frame in the
-    last seconds came to a picture, how alike the opening was). Measured against the shot's own opening, so a scene
-    that looks like a picture all along is left alone; a slow change only counts when the shot ends on a near-copy."""
     count = frames.shape[0]
     if not pictures or count < 8:
         return None, None, None
@@ -615,32 +591,13 @@ def picture_tail(frames, pictures, seconds=TAIL_SECONDS):
     return end_check(frames, pictures, seconds)[0]
 
 
-def heard_again(take, hear, lines, keep, before):
-    """A remade take's own hearing, so every check after it judges the sound it has now: what Whisper hears in it and
-    the verdict on that, with the words scripted before (`keep`) still counted as scripted. Without ears it keeps
-    `before`'s hearing."""
-    if hear is None:
-        take.heard, take.verdict = before.heard, before.verdict
-        return take
-    take.heard = hear(take.wave, take.rate)
-    take.verdict = listen.judge(take.heard, lines)
-    take.verdict.scripted = sorted(set(keep) | set(take.verdict.scripted))
-    return take
-
-
-def clean_ending(h3, chosen, frames, pictures, positive, blank, settings, seed, host, label, hear, lines):
-    """While the shot ends on a reference picture, make just its end again, picture and sound together (the scripted
-    words keep their sound), so everything before stays exactly as made; if every try still does it, cut the shot
-    just before the picture shows. `frames` may already be cut short (see trim_after_lines): a remade take is looked
-    at, and kept, only that far. A remade take is heard again (see heard_again), since its end sounds new. Returns
-    take, frames and a note."""
+def clean_ending(h3, chosen, frames, pictures, positive, blank, settings, seed, host, label):
     bad, closest, base = end_check(frames, pictures)
     if closest is None:
         return chosen, frames, ""
     if bad is None:
         return chosen, frames, ("end check: ends on the scene (closest a late frame came to a reference picture %.2f, "
                                 "the opening %.2f)" % (closest, base))
-    keep = chosen.verdict.scripted if chosen.verdict is not None else []
     length = frames.shape[0]
     end = length / FPS
     best, best_frames, best_bad = chosen, frames, bad
@@ -649,21 +606,19 @@ def clean_ending(h3, chosen, frames, pictures, positive, blank, settings, seed, 
         host.status("%s: the shot ended on a reference picture; making the end again from %.1f s, picture and sound "
                     "together (try %d of %d)" % (label, best_bad / FPS, attempt + 1, TAIL_TRIES))
         tail = [(max(0.0, best_bad / FPS - TAIL_LEAD), end + 1.0)]
-        video, audio = h3.sample_patch(positive, blank, settings, seed + TAIL_SEED + attempt * listen.SEED_STEP, best,
-                                       tail, listen.tidy_spans(tail, keep, end + 1.0))
+        video, audio = h3.sample_patch(positive, blank, settings, seed + TAIL_SEED + attempt * SEED_STEP, best, tail,
+                                       listen.tidy_spans(tail, end + 1.0))
         wave, rate = h3.audio(audio)
-        remade = listen.Take(number=chosen.number, video=video, wave=wave, rate=rate, audio=audio)
+        remade = Take(video=video, wave=wave, rate=rate, audio=audio)
         made = h3.video(video)[:length]
         found = picture_tail(made, pictures)
         if found is None:
-            return heard_again(remade, hear, lines, keep, chosen), made, (
+            return remade, made, (
                 "the take ended on a reference picture, so the end (from %.1f s) was made again, picture and sound "
                 "together (%d tr%s)" % (tail[0][0], attempt + 1, "y" if attempt == 0 else "ies"))
         if found > best_bad:
             best, best_frames, best_bad = remade, made, found
     cut = length - best_bad
-    if best is not chosen:
-        best = heard_again(best, hear, lines, keep, chosen)
     return best, best_frames[:best_bad], ("every take ended on a reference picture, so the last %d frame(s) (%.1f s, "
                                           "picture and sound) were cut off" % (cut, cut / FPS))
 
@@ -707,9 +662,6 @@ def measure(frames):
 
 
 def match_color(frames, reference, look):
-    """Pull a shot's colour back toward shot 1. Extra contrast and saturation are taken out all the way (up to
-    CALM_LIMIT), since each shot starts from the last one's final frame and an overdone look builds up shot after
-    shot into burn-in; a flatter shot is only lifted a little (up to RAISE_LIMIT)."""
     ratio = reference.std / look.std.clamp_min(1e-4)
     gain = 1.0 + torch.where(ratio >= 1.0, ((ratio - 1.0) * COLOR_STRENGTH).clamp(0.0, RAISE_LIMIT),
                              (ratio - 1.0).clamp(-CALM_LIMIT, 0.0))
@@ -729,7 +681,6 @@ def match_color(frames, reference, look):
 
 
 def burn_note(look):
-    """A word when shot 1 itself already looks overdone, since every later shot is matched to it."""
     if look.clip < BURN_CLIP and look.sat < BURN_SAT:
         return ""
     return ("shot 1 already looks overdone (%.0f%% of the picture is pure black or pure white, colour strength %.2f); "
@@ -862,9 +813,6 @@ def strengths(count, start, end, fade, opacity):
 
 
 def overlay(images, marks, margin, outline, font_name):
-    """The frames with each mark's text blended in at its level for each frame. The blend touches only the box the
-    text covers, in place on one copy of the frames and a run of frames with the same level at a time, so a long
-    video needs no memory beyond that one copy."""
     out = images.clone()
     height, width = out.shape[1], out.shape[2]
     for text, place, size, levels in marks:
@@ -924,7 +872,8 @@ def picture_slots(pictures, cast):
         if number in owners:
             found.append("picture_%d is %s" % (number, owners[number]))
         else:
-            found.append("picture_%d is connected but no character memory line goes with it, so it is not used" % number)
+            found.append("picture_%d is connected, but no character memory line is tagged <picture %d>, so it is not used"
+                         % (number, number))
     for entry in cast.entries:
         numbers = [entry.tag] + [c[2] for c in entry.carried] + [l[1] for l in entry.logos]
         for number in numbers:
@@ -960,9 +909,6 @@ def shot_line(r):
         parts.append(r.opening)
     if r.inset:
         parts.append("inset added" + (" (%s)" % r.inset_opening if r.inset_opening else ""))
-    parts.append("sound: %s" % r.sound)
-    if r.trimmed:
-        parts.append(r.trimmed)
     if r.hushed:
         parts.append(r.hushed)
     if r.ending:
@@ -983,10 +929,6 @@ def info(rep, elapsed, frames):
     out.append("canvas: %dx%d from %s" % (rep.width, rep.height, rep.canvas))
     if rep.pictures:
         out.append("pictures: %s" % rep.pictures)
-    if rep.hearing:
-        out.append("sound check: %s" % rep.hearing)
-    if rep.downloads:
-        out.append("downloaded: %s" % ", ".join(rep.downloads))
     out += [shot_line(r) for r in rep.shots]
     if rep.notes:
         out.append("notes:")
@@ -999,9 +941,6 @@ def prompt_text(rep):
 
 
 def expected_voices(item):
-    """Who may make voice sounds in a shot (speakers, people with described sounds, gagged people), by sex. Every
-    other voice is unwanted, whoever it belongs to, named in the paragraph or not. Unnamed speakers or voices the story
-    brings in (radio, crowd, music...) switch the pitch check off."""
     facts = item.facts
     allowed, reason = [], ""
     for line in facts.lines:
@@ -1015,224 +954,56 @@ def expected_voices(item):
         reason = "the shot has %s in it" % other.group(0).lower()
     if any(p.gender == "they" for p in allowed):
         reason = "the sex of %s is not known" % join_names([p.name for p in allowed if p.gender == "they"])
-    silent = [p for p in facts.present if p not in allowed]
     spoken = item.written.spoken
     talk = sum(word_count(line.words) for line in spoken) / LINE_RATE + LINE_PAD * len(spoken)
-    return listen.Voices(allowed=tuple(sorted({p.gender for p in allowed})),
-                         silent=tuple(sorted({p.gender for p in silent})), unknown=bool(reason), talk=talk,
-                         reason=reason, cast=tuple(sorted({p.gender for p in facts.present})), others=bool(other))
+    return listen.Voices(allowed=tuple(sorted({p.gender for p in allowed})), unknown=bool(reason), talk=talk,
+                         reason=reason, others=bool(other))
 
 
 def spans_text(spans):
     return ", ".join("%.1f-%.1f s" % (a, b) for a, b in spans)
 
 
-ECHO_SMALL = {"a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "by", "for", "with", "from", "into",
-              "as", "is", "are", "was", "be", "it", "its", "she", "he", "her", "his", "they", "their", "them", "this",
-              "that", "so", "up", "out", "off", "over", "no", "not"}
-
-
-def echo_words(text):
-    """The words of a prompt, an anchor or a character memory that are description, not lines: dialogue blocks,
-    voice tags and spoken quotes are left out; names and printed words in quote marks stay."""
-    text = re.sub(r"<d>.*?</d>|\(S\d+\)", " ", text or "", flags=re.S)
-    return listen.words_of(story.QUOTE.sub(lambda m: " " if story.quote_kind(text, m.start()) == "spoken"
-                                           else (m.group(1) or m.group(2) or ""), text))
-
-
-def prompt_echo(verdict, *texts):
-    """Runs of two or more unscripted words heard that also stand, in that order, in the prompt's own text or in
-    the anchor or character memory (their descriptions and actions, not the lines), with at least one word that is
-    more than a small joining word: the video model reading its prompt out as speech. Returns (words, start, end) for
-    each run; the times are None where Whisper gave none."""
-    if verdict is None or not verdict.extra:
-        return []
-    heard = [(w, a, b) for w, a, b in verdict.extra if not w.startswith(("(", "["))]
-    sources = [words for words in (echo_words(t) for t in texts) if words]
-    found, i = [], 0
-    while i < len(heard) - 1:
-        best = 0
-        for words in sources:
-            for j in range(len(words)):
-                k = 0
-                while i + k < len(heard) and j + k < len(words) and heard[i + k][0] == words[j + k]:
-                    k += 1
-                best = max(best, k)
-        run = heard[i:i + best]
-        if best >= 2 and any(w not in ECHO_SMALL for w, _, _ in run):
-            times = [t for _, a, b in run for t in (a, b) if t is not None]
-            found.append((" ".join(w for w, _, _ in run), min(times) if times else None,
-                          max(times) if times else None))
-            i += best
-        else:
-            i += 1
-    return found
-
-
-def trim_after_lines(take, frames, item, remover=None):
-    """A shot with lines ends shortly after its last scripted word when H3 keeps talking after it (it fills time
-    left over in the shot): the talk is cut off rather than made again, since making it again leaves H3 the same
-    empty time to fill. A shot with action written after its last line (Jon waves) is never cut: H3 does not always
-    start that action right as the line ends, so a cut could take it out, and the voice step deals with the talk.
-    Returns the frames and a line for the report."""
-    if not item.written.spoken or action_after(item):
-        return frames, ""
-    vocal = listen.voice_frames(take.wave, take.rate, remover) if remover is not None else None
-    found = listen.talk_after_lines(take.wave, take.rate, take.verdict, not item.facts.sounds, vocal)
-    if found is None:
-        return frames, ""
-    end, talk = found
-    stop = max(end + TRIM_LEAST, min(end + LINE_TAIL, talk - listen.SCRIPT_MARGIN))
-    keep = min(frames.shape[0], int(math.ceil(stop * FPS)))
-    if keep >= frames.shape[0]:
-        return frames, ""
-    return frames[:keep], ("H3 kept talking after the last line (from %.1f s), so the shot ends %.1f s after it "
-                           "(%.1f s cut)" % (talk, stop - end, (frames.shape[0] - keep) / FPS))
-
-
-def voice_step(h3, chosen, voices, item, positive, blank, settings, seed, host, label, hear=None, limit=None,
-               echo_from=None, remover=None):
-    """Find voices and words from anyone who should be quiet (by pitch, and the unscripted words Whisper heard) and
-    have H3 make just those moments again, picture and sound together. The rest of the shot, its action and its
-    sounds, stays exactly as made, and mouths are shut where the voice was. Words read out from the prompt, the
-    anchor or the character memory (`echo_from`, the prompt alone by default) are always made again, even in a shot
-    whose other voices cannot be checked. Where the voice is still there after the tries (H3 often talks again into
-    the very moment it was asked to make again), `remover` (a listen.Separator) takes the voice out of just those
-    moments and leaves the rest of the sound as it is. Returns the take and a report line."""
-    texts = tuple(echo_from) if echo_from is not None else (item.written.text,)
-    if voices.others and (chosen.verdict is None or not prompt_echo(chosen.verdict, *texts)):
-        return chosen, "voice check off (%s)" % voices.reason
-    lines = [line.words for line in item.written.spoken]
-    keep = list(chosen.verdict.scripted) if chosen.verdict is not None else []
+def voice_step(h3, chosen, voices, item, positive, blank, settings, seed, host, label, limit):
     bands = voices.bands()
-    listened = []
-    if voices.others:
-        listened.append("prompt words read out (the rest of the voice check is off: %s)" % voices.reason)
-    elif bands:
-        listened.append(" and ".join({"he": "a man's", "she": "a woman's"}[b] for b in bands) + " voice")
-    elif voices.unknown:
-        listened.append("no pitch check (%s)" % voices.reason)
-    if chosen.verdict is not None and not voices.others:
-        listened.append("unscripted words")
-    what = "listened for " + " and ".join(listened) if listened else "nothing to listen for"
+    if voices.others or not bands:
+        return chosen, "voice check off (%s)" % (voices.reason or "everyone in the shot may be heard")
+    what = "listened for %s voice" % " and ".join({"he": "a man's", "she": "a woman's"}[b] for b in bands)
 
-    def within(found):
-        spans, why = found
-        return ([(a, b if limit is None else min(b, limit)) for a, b in spans if limit is None or a < limit - 0.05],
-                why)
+    def unwanted(wave, rate):
+        spans, why = listen.unwanted_spans(wave, rate, voices)
+        return [(a, min(b, limit)) for a, b in spans if a < limit - 0.05], why
 
-    quiet = bool(item.written.spoken) and not item.facts.sounds and not item.written.gagged
-
-    def unwanted(wave, rate, verdict):
-        echo = [(w, a, b) for w, a, b in prompt_echo(verdict, *texts) if a is not None] if verdict is not None else []
-        if not voices.others:
-            vocal = listen.voice_frames(wave, rate, remover) if remover is not None else None
-            return within(listen.unwanted_spans(wave, rate, voices, verdict, quiet, forced=echo, vocal=vocal))
-        duration = listen.mono_16k(wave, rate).shape[0] / listen.RATE
-        scripted = list(verdict.scripted) if verdict is not None else []
-        return within((listen.tidy_spans([(a, b) for _, a, b in echo], scripted, duration),
-                       ["prompt words \"%s\" at %.1f s" % (w, a) for w, a, _ in echo]))
-
-    spans, why = unwanted(chosen.wave, chosen.rate, chosen.verdict)
+    spans, why = unwanted(chosen.wave, chosen.rate)
     tag = re.sub(r"\D+", "_", label).strip("_")
-    RECORD.note("voicecheck_%s" % tag, {"listened": what, "spans": spans, "why": why, "quiet_before": quiet,
-                                        "bands": bands, "others": voices.others, "unknown": voices.unknown})
+    RECORD.note("voicecheck_%s" % tag, {"listened": what, "spans": spans, "why": why, "bands": bands})
     if not spans:
         return chosen, "voice check: %s; nothing heard from anyone who should be quiet" % what
     found = "; ".join(why)
     best, best_spans, best_why = chosen, spans, why
-    take = chosen
     tries = PATCH_TRIES if item.written.spoken else SILENT_PATCH_TRIES
     for attempt in range(tries):
+        patched = best_spans
         host.check()
         host.status("%s: someone who should be quiet is heard (%s); making just %s again, picture and sound together "
-                    "(try %d of %d)" % (label, "; ".join(why), spans_text(spans), attempt + 1, tries))
-        video, audio = h3.sample_patch(positive, blank, settings, seed + PATCH_SEED + attempt * listen.SEED_STEP, take,
-                                       spans)
+                    "(try %d of %d)" % (label, "; ".join(best_why), spans_text(patched), attempt + 1, tries))
+        video, audio = h3.sample_patch(positive, blank, settings, seed + PATCH_SEED + attempt * SEED_STEP, best,
+                                       patched)
         wave, rate = h3.audio(audio)
-        new = heard_again(listen.Take(number=chosen.number, video=video, wave=wave, rate=rate, audio=audio), hear,
-                          lines, keep, chosen)
-        left, left_why = unwanted(wave, rate, new.verdict if hear is not None else None)
-        RECORD.take("voicecheck_%s_patch%d" % (tag, attempt + 1), new, patched=spans, left=left, left_why=left_why)
-        broken = hear is not None and not new.verdict.lines_ok
-        if not left and not broken:
-            return new, ("voice check: %s; heard %s, so %s was made again, picture and sound together (%d tr%s); the "
-                         "rest of the shot is as first made" % (what, found, spans_text(spans), attempt + 1,
-                                                                 "y" if attempt == 0 else "ies"))
-        if not broken and sum(b - a for a, b in left) < sum(b - a for a, b in best_spans):
-            best, best_spans, best_why = new, left, left_why
-        take, spans, why = best, best_spans, best_why
-    report = ("voice check: %s; heard %s; made those moments again %d time%s and kept the best, which still has %s (%s)"
-              % (what, found, tries, "" if tries == 1 else "s", "; ".join(best_why), spans_text(best_spans)))
-    if remover is None or not best_spans:
-        return best, report
-    cleaned, left, left_why = best, best_spans, best_why
-    passes = []
-    for attempt in range(REMOVE_PASSES):
+        new = Take(video=video, wave=wave, rate=rate, audio=audio)
+        left, left_why = unwanted(wave, rate)
+        RECORD.take("voicecheck_%s_patch%d" % (tag, attempt + 1), new, patched=patched, left=left, left_why=left_why)
         if not left:
-            break
-        host.check()
-        host.status("%s: taking the voice out of %s" % (label, spans_text(left)))
-        trial = heard_again(listen.Take(number=best.number, video=best.video, rate=best.rate, audio=best.audio,
-                                        wave=listen.remove_voice(cleaned.wave, cleaned.rate, left, remover)),
-                            hear, lines, keep, cleaned)
-        if hear is not None and not trial.verdict.lines_ok:
-            if not passes:
-                return best, report + "; taking the voice out would have harmed the lines, so it was left in"
-            break
-        passes.append(left)
-        cleaned = trial
-        left, left_why = unwanted(cleaned.wave, cleaned.rate, cleaned.verdict if hear is not None else None)
-        RECORD.take("voicecheck_%s_removed%d" % (tag, attempt + 1), cleaned, removed=passes[-1], left=left,
-                    left_why=left_why)
-    again = ("" if len(passes) < 2 else "; voice still heard after that (%s) was taken out once more"
-             % spans_text(passes[1]))
-    return cleaned, report + ("; then the voice was taken out of those moments (voice separation), keeping the rest of "
-                              "the sound%s%s" % (again, "" if not left else "; still heard after that: %s"
-                                                 % "; ".join(left_why)))
-
-
-def open_hearing(rep, host):
-    try:
-        rep.downloads += listen.ensure(listen.WHISPER, say=host.toast, show=host.status)
-    except Exception as error:
-        message = "Could not download Whisper: %s" % error
-        host.toast(message, "error", 15000)
-        rep.notes.append(message)
-    hush = ("; where someone who should be quiet is heard (a voice found by pitch, or a word that is not in the "
-            "script), just those moments are made again, picture and sound together, so mouths stay shut and the rest "
-            "of the shot keeps its own sound; a voice still there after that is taken out of those moments by voice "
-            "separation, keeping every other sound")
-    if listen.missing(listen.WHISPER):
-        rep.hearing = "Whisper skipped (the Whisper files are not installed)" + hush
-        return None
-    try:
-        ears = listen.ears(listen.where(listen.WHISPER))
-    except Exception as error:
-        rep.hearing = "Whisper skipped (Whisper could not load: %s)" % error + hush
-        return None
-    rep.hearing = ("Whisper heard every take; a shot whose lines are missing or wrong is made again, picture and sound "
-                   "together, up to %d more takes" % listen.RETRIES + hush)
-    return ears
-
-
-def open_separator(rep, host):
-    """The voice separator for taking babble out where making it again did not help; None (with a note) when it
-    cannot be had."""
-    try:
-        rep.downloads += listen.ensure(listen.SEPARATOR, say=host.toast, show=host.status)
-        return listen.separator(listen.where(listen.SEPARATOR))
-    except Exception as error:
-        message = "Voice separation is off (%s); babble that is still there after it is made again stays in" % error
-        host.toast(message, "warning", 12000)
-        rep.notes.append(message)
-        return None
+            return new, ("voice check: %s; heard %s, so %s was made again, picture and sound together (%d tr%s); the "
+                         "rest of the shot is as first made" % (what, found, spans_text(patched), attempt + 1,
+                                                                 "y" if attempt == 0 else "ies"))
+        if sum(b - a for a, b in left) < sum(b - a for a, b in best_spans):
+            best, best_spans, best_why = new, left, left_why
+    return best, ("voice check: %s; heard %s; made those moments again %d time%s and kept the best, which still has %s "
+                  "(%s)" % (what, found, tries, "" if tries == 1 else "s", "; ".join(best_why), spans_text(best_spans)))
 
 
 def portrait_prompt(person, facts):
-    """What the picture made for a person without one shows: that person alone, head to feet, standing still against
-    a plain wall, dressed as the story has them at the start of `facts`, the first shot they are in (nothing that shot
-    does to them yet)."""
     still = replace(facts, shot=replace(facts.shot, text=""), end=facts.start, present=[person])
     return " ".join(["A full-length picture of %s alone, standing in the middle of the frame and facing the camera, "
                      "seen from head to feet in soft, even light against a plain light grey wall." % person.name]
@@ -1242,9 +1013,6 @@ def portrait_prompt(person, facts):
 
 
 def make_portrait(h3, person, facts, settings, seed, check):
-    """A picture for a person character memory gives none: a short H3 shot of them alone (see portrait_prompt), and
-    of its frames the sharpest one with a face in it. Used as their picture in every shot, it keeps them the same
-    person in the same clothes from shot to shot, where words alone have H3 make them up afresh each time."""
     check()
     words = portrait_prompt(person, facts)
     video, _ = h3.sample(h3.text(words), h3.text(""), frames_for(PORTRAIT_SECONDS), settings, seed)
@@ -1258,9 +1026,6 @@ def make_portrait(h3, person, facts, settings, seed, check):
 
 
 def portraits(request, cast, story_plan, settings, sampler, host, rep):
-    """Give everyone the story shows who has no picture one made by make_portrait, in a tall frame that fits a whole
-    standing person. Not with a first frame connected: the video opens on that frame, and a made picture of someone
-    in it would show a different person."""
     first = {}
     for facts in story_plan.facts:
         for p in facts.present:
@@ -1276,13 +1041,13 @@ def portraits(request, cast, story_plan, settings, sampler, host, rep):
     width, height = canvas_size(request.megapixels, PORTRAIT_RATIO)
     painter = H3(request.model, request.clip, request.vae, request.audio_vae, width, height, sampler)
     for number, p in enumerate(wanted):
-        host.status("Making a picture of %s from character memory, so %s looks the same in every shot"
-                    % (p.name, p.word()))
+        host.status("Making picture %d, of %s, from character memory, so %s looks the same in every shot"
+                    % (p.slot, p.name, p.word()))
         p.picture, words = make_portrait(painter, p, first[p], settings, request.seed + PORTRAIT_SEED + number,
                                          host.check)
-        RECORD.note("portrait_%02d" % (number + 1), {"name": p.name, "text": words})
-        rep.notes.append("no picture for %s, so H3 made one from character memory before the first shot and it is %s "
-                         "picture in every shot" % (p.name, p.word("possessive")))
+        RECORD.note("portrait_%02d" % p.slot, {"name": p.name, "text": words})
+        rep.notes.append("no picture for %s, so H3 made picture %d from character memory before the first shot, and it "
+                         "is %s picture in every shot" % (p.name, p.slot, p.word("possessive")))
 
 
 def plan_shots(request, cast, story_plan, rep):
@@ -1348,14 +1113,14 @@ def render_inset(request, h3, cast, item, settings, index, sampler, check, blank
 
 
 RECORD = debug.Record(None)
-WORDLESS_TEXT = prompts.WORDLESS
+SOUNDS_TEXT = prompts.SOUNDS
 
 
-def run(request, sampler=None, host=None, hearing=None, separating=None):
+def run(request, sampler=None, host=None):
     global RECORD
     started = time.time()
     RECORD = debug.Record(request.seed)
-    prompts.WORDLESS = debug.override("wordless.txt", request.seed) or WORDLESS_TEXT
+    prompts.SOUNDS = debug.override("wordless.txt", request.seed) or SOUNDS_TEXT
     no_patch = debug.override("nopatch", request.seed) is not None
     host = host or Host(request.node_id)
     rep = Report()
@@ -1373,8 +1138,6 @@ def run(request, sampler=None, host=None, hearing=None, separating=None):
                                           "lines": [line.words for line in item.written.spoken],
                                           "story": item.shot.text,
                                           "action": timing.parts(item.shot.text, item.written.spoken)})
-    ears = (hearing or open_hearing)(rep, host)
-    remover = (separating or open_separator)(rep, host)
     h3 = H3(request.model, request.clip, request.vae, request.audio_vae, width, height, sampler)
     blank = h3.text("")
     inset_cache = {}
@@ -1385,159 +1148,109 @@ def run(request, sampler=None, host=None, hearing=None, separating=None):
     handed = None
     anchor, anchor_shot, previous = None, 0, None
     count = len(planned)
-    paces = []
-    try:
-        for index, item in enumerate(planned):
-            host.check()
-            began = time.time()
-            number = index + 1
-            if item.written.spoken and not item.shot.seconds and paces:
-                pace = min(PACE_HIGH, max(PACE_LOW, sorted(paces)[len(paces) // 2]))
-                item.frames = frames_of(item.shot, item.written, request.longest, pace)
+    for index, item in enumerate(planned):
+        host.check()
+        began = time.time()
+        number = index + 1
+        host.status("Shot %d of %d: making picture and sound" % (number, count))
+        positive = h3.text(item.written.text, item.written.pictures)
+        seed = request.seed + index
+        chained = handed is not None and not item.shot.fresh
+        if not chained:
+            anchor = None
+        pinned = index == 0 and request.first_frame is not None
+        found = None
+        restart = ""
+        if chained:
+            start_frame = handed
+            if previous is not None and previous[0] and anchor is not None and anchor_shot < index and (
+                    not item.facts.close or item.facts.close_on is not previous[1]):
+                start_frame = anchor
+                restart = ("continues from the end of shot %d, the last shot that showed everyone, not from the "
+                           "close-up, so the camera can find the next person and everyone keeps their own face"
+                           % anchor_shot)
+            positive = h3.keyframe(positive, start_frame)
+        elif pinned:
+            positive = h3.keyframe(positive, request.first_frame)
+        elif item.written.pictures:
+            host.status("Shot %d of %d: making a short lead-in so the shot opens on the scene, not on a reference "
+                        "picture" % (number, count))
+            found = lead_in(h3, positive, blank, settings, seed, item.written.pictures, host.check)
+            positive = h3.keyframe(positive, found.frame)
             host.status("Shot %d of %d: making picture and sound" % (number, count))
-            positive = h3.text(item.written.text, item.written.pictures)
-            seed = request.seed + index
-            chained = handed is not None and not item.shot.fresh
-            if not chained:
-                anchor = None
-            pinned = index == 0 and request.first_frame is not None
-            found = None
-            restart = ""
-            if chained:
-                start_frame = handed
-                if previous is not None and previous[0] and anchor is not None and anchor_shot < index and (
-                        not item.facts.close or item.facts.close_on is not previous[1]):
-                    start_frame = anchor
-                    restart = ("continues from the end of shot %d, the last shot that showed everyone, not from the "
-                               "close-up, so the camera can find the next person and everyone keeps their own face"
-                               % anchor_shot)
-                positive = h3.keyframe(positive, start_frame)
-            elif pinned:
-                positive = h3.keyframe(positive, request.first_frame)
-            elif item.written.pictures:
-                host.status("Shot %d of %d: making a short lead-in so the shot opens on the scene, not on a reference "
-                            "picture" % (number, count))
-                found = lead_in(h3, positive, blank, settings, seed, item.written.pictures, host.check)
-                positive = h3.keyframe(positive, found.frame)
-                host.status("Shot %d of %d: making picture and sound" % (number, count))
-
-            def shoot(take, step, positive=positive, seed=seed, length=item.frames):
-                video, audio = h3.sample(positive, blank, length, settings, seed + step)
-                wave, sound_rate = h3.audio(audio)
-                return listen.Take(number=take, video=video, wave=wave, rate=sound_rate, audio=audio)
-
-            def again(take, step, number=number, shoot=shoot):
-                host.check()
-                host.status("Shot %d of %d: Whisper did not hear the lines as written, so the whole shot is made "
-                            "again, picture and sound together (take %d)" % (number, count, take))
-                return shoot(take, step)
-
-            first = shoot(1, 0)
+        video, audio = h3.sample(positive, blank, item.frames, settings, seed)
+        wave, rate = h3.audio(audio)
+        chosen = Take(video=video, wave=wave, rate=rate, audio=audio)
+        host.check()
+        label = "Shot %d of %d" % (number, count)
+        frames = h3.video(chosen.video)
+        made = frames.shape[0]
+        chosen, frames, ending = clean_ending(h3, chosen, frames, item.written.pictures, positive, blank,
+                                              settings, seed, host, label)
+        if no_patch:
+            hushed_take, hushed = chosen, "voice check skipped (test switch)"
+        else:
+            hushed_take, hushed = voice_step(h3, chosen, expected_voices(item), item, positive, blank, settings,
+                                             seed, host, label, frames.shape[0] / FPS)
+        if hushed_take is not chosen:
+            length = frames.shape[0]
+            chosen = hushed_take
+            frames = h3.video(chosen.video)[:length]
+        wave, rate = chosen.wave, chosen.rate
+        RECORD.take("shot%02d_kept" % number, chosen, ending=ending, hushed=hushed, seconds=frames.shape[0] / FPS)
+        text = item.written.text
+        small = None
+        inset_found = None
+        inset_ending = ""
+        if item.shot.inset:
             host.check()
-            if ears is not None:
-                host.status("Shot %d of %d: listening" % (number, count))
-                outcome = listen.settle(first, ears.hear, [line.words for line in item.written.spoken], again)
-            else:
-                outcome = listen.unchecked(first)
-            host.check()
-            label = "Shot %d of %d" % (number, count)
-            chosen = outcome.chosen
-            for t in outcome.takes:
-                RECORD.take("shot%02d_take%d" % (number, t.number), t, chosen=t is chosen)
-            if item.written.spoken:
-                pace = listen.line_pace(chosen.wave, chosen.rate, chosen.verdict, BETWEEN_LINES)
-                if pace is not None:
-                    if not paces:
-                        rep.notes.append("H3 spoke at %.1f words a second in shot %d; later dialogue shots give their "
-                                         "lines the time that pace needs (their action keeps its own time)"
-                                         % (pace, number))
-                    paces.append(pace)
-            echo_from = (item.written.text, request.anchor, request.character_memory)
-            for words, at, _ in prompt_echo(chosen.verdict, *echo_from):
-                rep.notes.append("shot %d: H3 read words from the prompt, anchor or character memory out loud "
-                                 "(\"%s\"%s); the voice check makes those moments again"
-                                 % (number, words, " at %.1f s" % at if at is not None else ""))
-            frames = h3.video(chosen.video)
-            made = frames.shape[0]
-            frames, trimmed = trim_after_lines(chosen, frames, item, remover)
-            ended, frames, ending = clean_ending(h3, chosen, frames, item.written.pictures, positive, blank, settings,
-                                                 seed, host, label, ears.hear if ears is not None else None,
-                                                 [line.words for line in item.written.spoken])
-            if ended is not chosen:
-                chosen = ended
-                frames, again = trim_after_lines(chosen, frames, item, remover)
-                trimmed = "; ".join(t for t in (trimmed, again) if t)
-            if no_patch:
-                hushed_take, hushed = chosen, "voice check skipped (test switch)"
-            else:
-                hushed_take, hushed = voice_step(h3, chosen, expected_voices(item), item, positive, blank, settings,
-                                                 seed, host, label, ears.hear if ears is not None else None,
-                                                 frames.shape[0] / FPS, echo_from, remover)
-            if hushed_take is not chosen:
-                length = frames.shape[0]
-                chosen = hushed_take
-                frames = h3.video(chosen.video)[:length]
-                frames, again = trim_after_lines(chosen, frames, item, remover)
-                trimmed = "; ".join(t for t in (trimmed, again) if t)
-            wave, rate = chosen.wave, chosen.rate
-            RECORD.take("shot%02d_kept" % number, chosen, trimmed=trimmed, ending=ending, hushed=hushed,
-                        seconds=frames.shape[0] / FPS)
-            text = item.written.text
-            small = None
-            inset_found = None
-            inset_ending = ""
-            if item.shot.inset:
-                host.check()
-                host.status("Shot %d of %d: making the inset" % (number, count))
-                small, inset_written, inset_found, inset_ending = render_inset(request, h3, cast, item, settings, index,
-                                                                               sampler, host.check, inset_cache)
-                text += "\n[inset] " + inset_written.text
-            rep.texts.append(text)
-            look = measure(frames)
-            recolored, sharpened = False, 0.0
-            if reference is None:
-                reference = look
-                note = burn_note(look)
-                if note:
-                    rep.notes.append(note)
-            else:
-                frames, recolored = match_color(frames, reference, look)
-            last = frames.shape[0] - 1
-            end = last
-            if index + 1 < count and not planned[index + 1].shot.fresh:
-                end = handoff(frames)
-            handed = frames[end:end + 1].clone()
-            previous = (item.facts.close, item.facts.close_on)
-            if not item.facts.close:
-                anchor, anchor_shot = handed, number
-            if reference is not look:
-                frames, sharpened = match_sharpness(frames, reference, measure(frames))
-            if small is not None:
-                frames = paste(frames, small, item.shot.corner)
-            start = min(1 if chained else 0, end)
-            kept = frames[start:end + 1]
-            before = samples_for(total, rate)
-            total += kept.shape[0]
-            after = samples_for(total, rate)
-            sound = fit_samples(wave[..., samples_for(start, rate):], after - before)
-            kept_frames.append(kept.to(torch.float16))
-            kept_sound.append(sound)
-            speakers = []
-            for line in item.written.spoken:
-                if line.speaker is not None and line.speaker not in speakers:
-                    speakers.append(line.speaker)
-            rep.shots.append(ShotRecord(
-                number=number, made=made, kept=kept.shape[0], chained=chained, present=item.facts.present,
-                off=item.facts.off, speakers=speakers, gagged=item.written.gagged, view=item.facts.view,
-                sound=outcome.summary(), took=time.time() - began, back=last - end, color=recolored,
-                sharpen=sharpened, inset=bool(item.shot.inset), pictures=item.written.names,
-                inside=item.written.inside, opening=opening_note(found),
-                inset_opening="; ".join(n for n in (opening_note(inset_found), inset_ending) if n), hushed=hushed,
-                ending=ending, trimmed=trimmed, restart=restart))
-            host.status("Shot %d of %d: done" % (number, count))
-    finally:
-        if ears is not None and hasattr(ears, "rest"):
-            ears.rest()
+            host.status("Shot %d of %d: making the inset" % (number, count))
+            small, inset_written, inset_found, inset_ending = render_inset(request, h3, cast, item, settings, index,
+                                                                           sampler, host.check, inset_cache)
+            text += "\n[inset] " + inset_written.text
+        rep.texts.append(text)
+        look = measure(frames)
+        recolored, sharpened = False, 0.0
+        if reference is None:
+            reference = look
+            note = burn_note(look)
+            if note:
+                rep.notes.append(note)
+        else:
+            frames, recolored = match_color(frames, reference, look)
+        last = frames.shape[0] - 1
+        end = last
+        if index + 1 < count and not planned[index + 1].shot.fresh:
+            end = handoff(frames)
+        handed = frames[end:end + 1].clone()
+        previous = (item.facts.close, item.facts.close_on)
+        if not item.facts.close:
+            anchor, anchor_shot = handed, number
+        if reference is not look:
+            frames, sharpened = match_sharpness(frames, reference, measure(frames))
+        if small is not None:
+            frames = paste(frames, small, item.shot.corner)
+        start = min(1 if chained else 0, end)
+        kept = frames[start:end + 1]
+        before = samples_for(total, rate)
+        total += kept.shape[0]
+        after = samples_for(total, rate)
+        sound = fit_samples(wave[..., samples_for(start, rate):], after - before)
+        kept_frames.append(kept.to(torch.float16))
+        kept_sound.append(sound)
+        speakers = []
+        for line in item.written.spoken:
+            if line.speaker is not None and line.speaker not in speakers:
+                speakers.append(line.speaker)
+        rep.shots.append(ShotRecord(
+            number=number, made=made, kept=kept.shape[0], chained=chained, present=item.facts.present,
+            off=item.facts.off, speakers=speakers, gagged=item.written.gagged, view=item.facts.view,
+            took=time.time() - began, back=last - end, color=recolored,
+            sharpen=sharpened, inset=bool(item.shot.inset), pictures=item.written.names,
+            inside=item.written.inside, opening=opening_note(found),
+            inset_opening="; ".join(n for n in (opening_note(inset_found), inset_ending) if n), hushed=hushed,
+            ending=ending, restart=restart))
+        host.status("Shot %d of %d: done" % (number, count))
     images = torch.empty((total,) + tuple(kept_frames[0].shape[1:]), dtype=torch.float32)
     at = 0
     while kept_frames:

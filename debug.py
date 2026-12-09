@@ -1,8 +1,3 @@
-"""Optional record of what happened to every take, for working on the voice check with real H3 output. Off unless a
-folder named `debug` exists next to this file and the run's seed is listed in its `seeds.txt` (one seed or a range
-like 777000-779999 per line); then that run writes its own subfolder there: every take's sound as a WAV, with what
-Whisper heard, the verdict, the stretches made again and the notes, as JSON. Runs with other seeds are never
-recorded or changed."""
 import json
 import os
 import time
@@ -26,7 +21,6 @@ def _plain(x):
 
 
 def active(seed):
-    """Is this run one of the listed test runs?"""
     if seed is None or not os.path.isdir(ROOT):
         return False
     try:
@@ -45,8 +39,6 @@ def active(seed):
 
 
 def override(name, seed):
-    """Text of a test switch file in the debug folder, for a listed test run only; None otherwise (the normal
-    case)."""
     path = os.path.join(ROOT, name)
     if not active(seed) or not os.path.isfile(path):
         return None
@@ -80,18 +72,7 @@ class Record:
         if not self:
             return
         self.sound(name, take.wave, take.rate)
-        data = dict(extra)
-        heard = take.heard
-        if heard is not None:
-            data["heard"] = {"text": heard.text, "language": heard.language,
-                             "words": [[w, p, t[0] if t else None, t[1] if t else None]
-                                       for (w, p), t in zip(heard.words, list(heard.times) + [None] * len(heard.words))]}
-        verdict = take.verdict
-        if verdict is not None:
-            data["verdict"] = {"passed": verdict.passed, "score": verdict.score, "reason": verdict.reason,
-                               "lines_ok": verdict.lines_ok, "extra": verdict.extra, "scripted": verdict.scripted,
-                               "marks": verdict.marks}
-        self.note(name, data)
+        self.note(name, dict(extra))
 
     def note(self, name, data):
         if not self:

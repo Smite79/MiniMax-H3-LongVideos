@@ -1,6 +1,5 @@
 from . import render
-
-PICTURE_SLOTS = 6
+from .story import PICTURE_SLOTS
 
 
 def sampler_lists():
@@ -29,12 +28,13 @@ class H3LongVideos:
             "character_memory": ("STRING", {"forceInput": True, "multiline": True,
                                             "tooltip": "One per line, Name: description. Items such as a hat, a "
                                                        "necklace or a bag go here too, written in lowercase. A "
-                                                       "<picture n> tag picks the picture; without tags, picture_1 goes "
-                                                       "with line 1, and so on."}),
+                                                       "<picture n> tag gives that line picture_n. A line without a tag "
+                                                       "uses none of picture_1 to picture_6: H3 makes a picture of a "
+                                                       "person from the description, and an item has no picture."}),
         }
         for i in range(1, PICTURE_SLOTS + 1):
-            optional["picture_%d" % i] = ("IMAGE", {"tooltip": "Picture of line %d of character memory, or of the "
-                                                               "entry whose <picture %d> tag names it." % (i, i)})
+            optional["picture_%d" % i] = ("IMAGE", {"tooltip": "Picture for the character memory line tagged "
+                                                               "<picture %d>. No other line uses it." % i})
         optional["place_picture"] = ("IMAGE", {"tooltip": "Picture of the place, shown to the model in every shot."})
         optional["first_frame"] = ("IMAGE", {"tooltip": "Picture the first shot opens on."})
         return {

@@ -9,15 +9,16 @@ ONLY = ("Show only what this prompt describes: the people, objects, places, acti
 KEEP = "Everyone and everything shown in a picture keeps exactly the look, shape, colors and details of that picture."
 CLOTHES_EXCEPTION = ("Clothing is the one exception: each person wears only what this prompt describes, and anything this "
                      "prompt says has come off stays off, even where a picture shows it.")
-OPENS = "The video opens directly on the scene itself, already in motion: "
-WORDLESS = ("Every voice in this shot is wordless and no word of this prompt is said aloud; the soundtrack holds breathing, "
-            "movement, the sounds of the place and the sounds this prompt describes.")
-EMPTY = "The place stands empty; the soundtrack holds only the sounds of the place and the sounds this prompt describes."
-STARTS_TALKING = "The first <d> line starts right as the shot begins, with no talking before it."
-TALKS_AFTER_ACTION = ("The action written before the first <d> line plays out in full first, without a word, and the "
-                      "first <d> line starts as soon as it is done.")
+OPENS = "The video opens directly on the scene itself, and the action starts right away: "
+SOUNDS = "The only sounds are breathing, movement, the sounds of the place and the sounds this prompt describes."
+SOUNDS_SAID = ("The only sounds are the <d> lines, breathing, movement, the sounds of the place and the sounds this prompt "
+               "describes.")
+EMPTY = "The place stands empty; the only sounds are the sounds of the place and the sounds this prompt describes."
+STARTS_TALKING = "The first <d> line starts right as the shot begins."
+TALKS_AFTER_ACTION = ("The action written before the first <d> line plays out in full first, and the first <d> line starts "
+                      "as soon as it is done.")
 SPOKEN_ONLY = ("Only the words inside <d> blocks are said aloud; every other word of this prompt describes the picture and "
-               "the sound and is never spoken.")
+               "the sound.")
 LANGUAGE = "English"
 SPEECH_BLOCK = re.compile(r"<d>.*?</d>", re.S)
 VIEWS = {"rear": "The camera films from behind, so the characters' backs face the camera.",
@@ -51,18 +52,33 @@ REVEAL = {"lift": "Once %(name)s's %(cover)s is lifted, the %(noun)s underneath 
                   "plain view.",
           "bend": "As %(name)s bends over, %(his)s %(cover)s rides up and the %(noun)s underneath %(is)s in plain view.",
           "peek": "The %(noun)s %(peeks)s out below the hem of %(name)s's %(cover)s."}
+GEAR_PEEK = {"lift": "%(name)s's %(cover)s %(stays)s; once its hem is lifted, %(seen)s.",
+             "show": "To show it, %(name)s lifts the hem of %(his)s %(cover)s, which %(stays)s, and %(seen)s.",
+             "bend": "As %(name)s bends over, the back of %(his)s %(cover)s rides up while it %(stays)s, and %(seen)s.",
+             "peek": "%(name)s's %(cover)s %(stays)s, and %(seen)s."}
 HANGS = {"skirt": "hangs from %s waist", "dress": "has a skirt that hangs from %s waist",
          "robe": "hangs loose past %s hips"}
 WRISTS = {"handcuffs": "held together in handcuffs", "rope": "tied together with rope", "tape": "taped together",
           "zip ties": "held together with zip ties", "chains": "chained together",
           "leather cuffs": "buckled together in leather cuffs"}
 ANKLES = dict(WRISTS, chains="held in shackles", handcuffs="held together in ankle cuffs")
-POSES = {"sitting": ("seated", "does not stand up"), "standing": ("standing", "does not sit or lie down"),
-         "lying": ("lying", "does not get up"), "kneeling": ("kneeling", "does not get up")}
-IDLE = (("dancing", r"danc\w*"), ("swaying", r"sway\w*"), ("rocking", r"rock(?:s|ed|ing)?"), ("bouncing", r"bounc\w*"))
-MUSIC = re.compile(r"\b(?:music\w*|songs?|sings?|sang|sung|singing|melod(?:y|ies)|tunes?|radio|stereo|playlist|"
-                   r"danc\w*)\b", re.I)
-NO_MUSIC = "No music plays."
+LINKED = {"handcuffs": "the handcuffs on %s wrists", "leather cuffs": "the leather cuffs on %s wrists",
+          "chains": "the chain between %s wrists"}
+REAR_CHAIN = ("a rigid chain of thick, solid, mirrored steel links, as stiff and unbending as solid steel and always the "
+              "same length")
+POSES = {"sitting": "seated", "crouching": "crouched", "bending": "bent", "all-fours": "on all fours"}
+STILL = {"standing": "%s stands still in one spot, upright and steady",
+         "sitting": "%s stays seated in one spot, upright and steady",
+         "kneeling": "%s stays kneeling in one spot, upright and steady",
+         "squatting": "%s stays squatting in one spot, low and steady",
+         "crouching": "%s stays crouched in one spot, low and steady",
+         "bending": "%s stays bent over in one spot, steady",
+         "all-fours": "%s stays on all fours in one spot, steady",
+         "lying": "%s lies still in one spot",
+         "": "%s stays still in one spot"}
+MOUTH_ACTION = re.compile(r"\b(?:kiss\w*|lick\w*|suck\w*|eat|eats|eating|ate|bites?|biting|bit|drinks?|drinking|drank|"
+                          r"sips?|sipping|swallow\w*|chew\w*|yawn\w*|tongue|pacifier|dummy|bottle|mouth\w*|lips|"
+                          r"blows?|blowing|smok\w*|feeds?|feeding|fed|spits?|spitting)\b", re.I)
 
 
 @dataclass
@@ -79,7 +95,6 @@ class Written:
     names: list
     spoken: list = field(default_factory=list)
     gagged: list = field(default_factory=list)
-    quiet: list = field(default_factory=list)
     inside: list = field(default_factory=list)
     order: list = field(default_factory=list)
 
@@ -102,7 +117,6 @@ def plural(word):
 
 
 def features(person):
-    """The parts of a description about the person's body: build, height, weight, figure."""
     found = []
     for piece in story.chunks(person.description):
         if story.layered(piece) or not BODY.search(piece) or NOT_BODY.search(piece):
@@ -141,69 +155,158 @@ def body_lines(present, labels):
     return out + ["%s is much smaller than %s." % (a.name, b.name) for a in small for b in large]
 
 
-def belt_design(her, label):
-    """A woman's chastity belt with a rear chain; with a picture, the picture sets its material and colors."""
-    body = ("a band around %s waist and a shield that runs from the front of the band down between %s legs, fitting "
-            "closely over %s crotch" % (her, her, her)) if label else (
-        "a polished steel band fits snugly around %s waist, and a smooth, curved steel shield runs from the front of the "
-        "band down between %s legs, fitting closely over %s crotch" % (her, her, her))
-    back = ("At the back%s, %s runs from the bottom of the shield up between %s buttocks, pulled tight, to the center of "
-            "the band, where a small padlock locks the chain to the band" % (
-                ", which the picture does not show" if label else "", "a thin chain" if label else
-                "a thin steel chain", her))
-    return ("; from the front it looks exactly like %s" % label) if label else "", body, back
+def facing(p, facts):
+    if facts.view == "rear":
+        return ("rear",)
+    sides = ["rear" if facts.start[p].turned_away else "front"]
+    for _, away in facts.turns.get(p, ()):
+        side = "rear" if away else "front"
+        if side != sides[-1]:
+            sides.append(side)
+    return tuple(sides)
 
 
-def state_words(p, s, present, belt_label):
-    """Each restraint p is in, as (key, words)."""
+def turn_words(p, side):
+    return "once %s %s %s" % (p.word("subject"), "turn" if p.gender == "they" else "turns",
+                              "around" if side == "rear" else "to face the camera")
+
+
+def belt_parts(label):
+    return ("a band", "a solid shield") if label else ("a polished steel band", "a smooth, solid, curved steel shield")
+
+
+def loose_belt(label):
+    band, shield = belt_parts(label)
+    look = (" and looks exactly like the chastity belt in %s, with the same shape, design, material, color and finish"
+            % label if label else "")
+    return ("%s: %s and %s that hangs from the front of the band. At the back of the band, opposite the shield, the rear "
+            "chain, %s, runs from a small padlock at the middle of the band down to the lower end of the shield"
+            % (look, band, shield, REAR_CHAIN))
+
+
+def belt_design(p, label, sides):
+    band, shield = belt_parts(label)
+    her = p.word("possessive")
+    part = {"front": "%s hangs from the front of the band over %s crotch" % (shield, her),
+            "rear": "the rear chain, %s, is locked taut from a small padlock at the middle of the band at the small of "
+                    "%s back straight down between %s buttocks, so tight that it digs deep into %s ass"
+                    % (REAR_CHAIN, her, her, her)}
+    turns = "".join(", and %s, %s" % (turn_words(p, side), part[side]) for side in sides[1:])
+    parts = list(dict.fromkeys(["the band"] + ["the shield" if side == "front" else "the rear chain" for side in sides]))
+    look = (". %s look exactly like those of the chastity belt in %s, with the same shape, design, material, color and "
+            "finish" % ((", ".join(parts[:-1]) + " and " + parts[-1]).capitalize(), label) if label else "")
+    return ": %s fits snugly around %s waist, and %s%s%s" % (band, her, part[sides[0]], turns, look)
+
+
+def chain_design(p, thing, sides):
+    her = p.word("possessive")
+    part = {"front": "from the front of the waist chain down between %s legs, pulled very tight so it bites deep into %s"
+                     % (her, crotch_word(p)),
+            "rear": "up between %s buttocks, pulled very tight, to the back of the waist chain, where it is tightly "
+                    "padlocked to the waist chain so it cannot be removed" % her}
+    turns = "".join(", and %s, that chain runs %s" % (turn_words(p, side), part[side]) for side in sides[1:])
+    return ("a super tight crotch chain of thick, mirrored %s links, made only of chain with no shield or plate: one "
+            "chain is pulled tight around %s waist, and a second chain runs %s%s"
+            % (color_of(p, thing) or "steel", her, part[sides[0]], turns))
+
+
+def crotch_word(p):
+    return "%s %s" % (p.word("possessive"), "crotch" if p.gender == "he" else "vagina")
+
+
+def chain_lines(facts):
+    out = []
+    for p in facts.present:
+        start, end = facts.start[p], facts.end[p]
+        before, after = story.worn_chain(p, start), story.worn_chain(p, end)
+        if after and not before:
+            out.append("The crotch chain locked onto %s in this shot is %s." % (p.name, chain_design(p, after,
+                                                                                                   facing(p, facts))))
+        elif before and not after:
+            out.append("At the start of the shot, %s wears %s." % (p.name, chain_design(p, before, facing(p, facts))))
+    return out
+
+
+def leash_design(p):
+    return ("has a small padlock at one end, locked through the ring at the front of %s slave collar, and a leather grip "
+            "at the other end" % p.word("possessive"))
+
+
+def leash_lines(facts):
+    out = []
+    for p in facts.present:
+        start, end = facts.start[p], facts.end[p]
+        if not p.chain_leash or start.leash:
+            continue
+        if story.leash_worn(p, start):
+            out.append("%s's chain leash %s." % (p.name, leash_design(p)))
+        elif end.leash:
+            out.append("Whenever %s's chain leash is on %s, it %s." % (p.name, p.word("object"), leash_design(p)))
+        holder = next((q for q in facts.present if q.name == end.leash), None)
+        if holder:
+            out.append("Once %s has hold of the leash, %s %s it by its leather grip." % (
+                holder.name, holder.word("subject"), "hold" if holder.gender == "they" else "holds"))
+    return out
+
+
+def state_words(p, s, present, belt_label, sides):
     his = p.word("possessive")
     out = []
     if s.inside:
         bars = ", behind its bars" if re.search(r"\b(?:cage|kennel|cell|crate)\b", s.inside) else ""
         out.append(("inside", "%s stays inside %s%s" % (p.name, s.inside, bars)))
-    if s.held:
-        out.append(("held", "%s is %s" % (p.name, s.held)))
     if s.wrists:
         place = {"back": " behind %s back" % his, "front": " in front of %s" % p.word("object"),
                  "head": " above %s head" % his}.get(s.wrists_where, "")
         out.append(("wrists", "%s's wrists are %s%s" % (p.name, WRISTS.get(s.wrists, WRISTS["rope"]), place)))
     if s.ankles:
         out.append(("ankles", "%s's ankles are %s" % (p.name, ANKLES.get(s.ankles, ANKLES["rope"]))))
+    if s.held and story.chained_to_wrists(s):
+        out.append(("held", "A chain from %s is locked to %s" % (s.held.split(" to ", 1)[1],
+                                                                  LINKED[s.wrists] % ("%s's" % p.name))))
+    elif s.held:
+        out.append(("held", "%s is %s" % (p.name, s.held)))
     if s.gag:
         out.append(("gag", "%s's mouth is taped shut" % p.name if s.gag == "tape"
                     else "%s is gagged with a %s, filling %s mouth" % (p.name, s.gag, his)))
     if s.blindfold:
         out.append(("blindfold", "A blindfold covers %s's eyes" % p.name))
     if s.collar:
-        out.append(("collar", "%s wears a collar around %s neck" % (p.name, his)))
+        out.append(("collar", "%s wears a %s around %s neck" % (p.name, "slave collar" if p.chain_leash else "collar",
+                                                                 his)))
     if s.leash:
         holder = next((q for q in present if q.name == s.leash), None)
-        out.append(("leash", "A leash runs from the ring on %s's collar to %s" % (p.name, "%s's hand" % holder.name)
-                    if holder else "A leash runs from the ring on %s's collar to %s" % (p.name, s.leash)
-                    if s.leash.startswith("the ") else "A leash hangs from the ring on %s's collar" % p.name))
+        if p.chain_leash:
+            grip = ("which %s holds in %s hand" % (holder.name, holder.word("possessive")) if holder else "fastened to %s"
+                    % s.leash if s.leash.startswith("the ") else "and the chain hangs down from the collar")
+            out.append(("leash", "%s's chain leash %s, %s" % (p.name, leash_design(p), grip)))
+        else:
+            end = "%s's hand" % holder.name if holder else s.leash if s.leash.startswith("the ") else ""
+            out.append(("leash", "A leash runs from the ring on %s's collar to %s" % (p.name, end) if end
+                        else "A leash hangs from the ring on %s's collar" % p.name))
     if s.belt:
-        look, body, back = belt_design(his, belt_label)
-        out.append(("belt", "%s wears a locked chastity belt that is made for a woman's body%s: %s. %s" % (
-            p.name, look, body, back)))
+        out.append(("belt", "%s wears a locked chastity belt that is made for a woman's body%s" % (
+            p.name, belt_design(p, belt_label, sides))))
     if s.naked:
-        kept = [w for w, worn in (("the chastity belt", s.belt), ("the crotch chain", story.has_chain(p, s))) if worn]
+        chain = story.worn_chain(p, s)
+        kept = (["the chastity belt"] if s.belt else []) + ([chain_design(p, chain, sides)] if chain else [])
         out.append(("naked", "%s is naked apart from %s" % (p.name, " and ".join(kept)) if kept else "%s is naked"
                     % p.name))
     return out
 
 
 def state_lines(facts, belt_label):
-    """Poses and restraints: kept the whole shot, or held at the start of a shot that changes them."""
     out = []
     for p in facts.present:
         start, end = facts.start[p], facts.end[p]
         if start.pose:
             kind = start.pose.split()[0]
-            words, hold = POSES.get(kind, (kind, "keeps that pose"))
-            pose = words + start.pose[len(kind):]
-            out.append("%s stays %s the whole shot and %s." % (p.name, pose, hold) if start.pose == end.pose
+            pose = POSES.get(kind, kind) + start.pose[len(kind):]
+            out.append("%s stays %s from the first frame to the last." % (p.name, pose) if start.pose == end.pose
                        else "At the start of the shot, %s is %s." % (p.name, pose))
-        for key, words in state_words(p, start, facts.present, belt_label):
+        sides = facing(p, facts)
+        kept = dict(state_words(p, end, facts.present, belt_label, sides))
+        for key, words in state_words(p, start, facts.present, belt_label, sides):
             if key == "belt":
                 hidden_start, hidden_end = story.belt_cover(p, start), story.belt_cover(p, end)
                 if hidden_start and hidden_end:
@@ -213,8 +316,9 @@ def state_lines(facts, belt_label):
                                "%s %s off. %s." % (p.name, p.word("possessive"), hidden_start, hidden_start,
                                                    "come" if plural(hidden_start) else "comes", words))
                     continue
-            if getattr(end, key):
-                out.append(words + ("." if key in ("belt", "naked", "collar") else " the whole shot."))
+            if kept.get(key) == words:
+                out.append(words + (", where they stay the whole shot." if key == "wrists" and start.wrists_where else
+                                    "." if key in ("belt", "naked", "collar") else " the whole shot."))
             else:
                 out.append("At the start of the shot, %s." % (words[0].lower() + words[1:] if words.startswith("A ")
                                                               else words))
@@ -223,19 +327,20 @@ def state_lines(facts, belt_label):
     return out
 
 
+def belt_peeked(p, facts):
+    return any(story.CHASTITY.search(k.layer.thing) for k in peeks(p, facts))
+
+
 def belt_lines(facts, belt_label):
-    """The design of a chastity belt locked on in this shot, or of one the shot only names."""
     out = []
     for p in facts.present:
         start, end = facts.start[p], facts.end[p]
-        if end.belt and not start.belt and not story.belt_cover(p, end):
-            look, body, back = belt_design(p.word("possessive"), belt_label)
-            out.append("The chastity belt locked onto %s in this shot is made for a woman's body%s: %s. %s." % (
-                p.name, look, body, back))
+        if end.belt and not start.belt:
+            out.append("The chastity belt locked onto %s in this shot is made for a woman's body%s." % (
+                p.name, belt_design(p, belt_label, facing(p, facts))))
     belted = any(facts.start[p].belt or facts.end[p].belt for p in facts.present)
     if not out and not belted and story.CHASTITY.search(story.masked(facts.shot.text)):
-        look, body, back = belt_design("the wearer's", belt_label)
-        out.append("The chastity belt in this shot is made for a woman's body%s: %s. %s." % (look, body, back))
+        out.append("The chastity belt in this shot is made for a woman's body%s." % loose_belt(belt_label))
     return out
 
 
@@ -252,13 +357,12 @@ def names_garment(layer, word):
 
 
 def peeks(p, facts):
-    return story.peeked(p, facts.start[p], facts.shot.text, facts.present)
+    return story.peeked(p, facts.start, facts.shot.text, facts.present, facts.turns.get(p, ()), facts.view == "rear")
 
 
 def seen_layers(p, facts):
-    """p's layers that are on screen: shown under the skirt, uncovered in this shot, or uncovered before and on."""
     start, end = facts.start[p], facts.end[p]
-    return ([l for l, _ in peeks(p, facts)] + story.revealed(p, start, end) + story.bared(p, start)
+    return ([k.layer for k in peeks(p, facts)] + story.revealed(p, start, end) + story.bared(p, start)
             + story.bared(p, end))
 
 
@@ -267,7 +371,6 @@ def is_belt(thing):
 
 
 def logo_shows(t, facts):
-    """A logo shows while its garment does; on underwear under clothes, only where the shot shows it."""
     p, holder = t.owner, t.holder()
     if not holder:
         return True
@@ -287,8 +390,12 @@ def gather(facts, things, place_picture):
     items = list(facts.items) + [t for t in things if t.owner in seen_on and not t.logo and t not in facts.items
                                  and any(names_garment(l, t.name.split()[-1]) for l in seen_on[t.owner])]
     belted = [p for p in facts.present if facts.start[p].belt or facts.end[p].belt]
-    showing = [p for p in belted if any(s.belt and not story.belt_cover(p, s) for s in (facts.start[p], facts.end[p]))]
+    showing = [p for p in belted if facts.start[p].belt != facts.end[p].belt or belt_peeked(p, facts)
+               or any(s.belt and not story.belt_cover(p, s) for s in (facts.start[p], facts.end[p]))]
     items += [t for t in things if is_belt(t) and t not in items and showing and (t.owner is None or t.owner in showing)]
+    leashed = any(facts.start[p].leash or facts.end[p].leash for p in facts.present)
+    items += [t for t in things if leashed and story.LEASH.search(t.name) and t not in items
+              and (t.owner is None or t.owner in facts.present)]
     hidden = {}
     for p in facts.present:
         still = {l.thing for l in story.hidden_under(p, facts.end[p])} - {l.thing for l in seen_on[p]}
@@ -306,8 +413,6 @@ def gather(facts, things, place_picture):
 
 
 def arrange(found, numbered=()):
-    """The order a shot's pictures are numbered in: as the shot's chain has numbered them so far, then new ones (the
-    place, each person's picture, items, logos), so a person keeps the same number from shot to shot."""
     first = {key: i for i, key in enumerate(numbered)}
     roles = {"place": 0, "person": 1, "item": 1, "logo": 3}
 
@@ -337,8 +442,6 @@ def picture_names(ordered):
 
 
 def about(name, description):
-    """A description as a sentence about someone ('Mia is a woman, 28...'), never 'Mia: ...', which scripts use for a
-    line of dialogue."""
     text = story.keep_printed(description).strip().rstrip(".").strip()
     if re.match(r"(?:is|are|was|has|have|had|wears|wore|looks|seems|stands|sits|lives|works|likes|loves|carries|keeps|"
                 r"always|never|often|usually|still)\b", text, re.I):
@@ -349,7 +452,6 @@ def about(name, description):
 
 
 def hem_line(p, cover):
-    """A skirt or dress with underwear hidden under it, said so it keeps hanging with its hem down."""
     hangs = HANGS.get(story.garment_kind(cover), HANGS["dress"]) % p.word("possessive")
     return ("%s's %s %s as one open piece of fabric around both legs together; its hem sits at mid-thigh or lower and "
             "stays down through every movement." % (p.name, cover, hangs))
@@ -366,8 +468,6 @@ def color_of(p, garment):
 
 
 def diaper_look(p, layer, over=""):
-    """The shape and color of a diaper the shot shows: asked only for 'a diaper', a video model draws panties or
-    shorts in the color of the skirt over it."""
     if not story.DIAPER.search(layer.thing):
         return ""
     her = p.word("possessive")
@@ -382,18 +482,51 @@ def diaper_look(p, layer, over=""):
                    if shade and shade != color else "")
 
 
-def peek_line(p, layer, how):
-    his, noun = p.word("possessive"), layer.noun()
+def underwear_look(p, layer, sides, over=""):
+    if story.CROTCH_CHAIN.search(layer.thing):
+        return " It is %s." % chain_design(p, layer.thing, sides)
+    return diaper_look(p, layer, over)
+
+
+def gear_seen(p, thing, side, belt_label):
+    her = p.word("possessive")
+    if story.CHASTITY.search(thing):
+        if side == "rear":
+            return ("the rear chain of %s chastity belt shows, %s, locked taut straight down between %s buttocks and "
+                    "digging deep into %s ass" % (her, REAR_CHAIN, her, her))
+        return "the %s shield of %s chastity belt shows below the hem, over %s crotch" % (
+            "solid" if belt_label else "smooth, solid, curved steel", her, her)
+    links = "thick, mirrored %s chain" % (color_of(p, thing) or "steel")
+    if side == "rear":
+        return "the %s of %s crotch chain shows, pulled tight up between %s buttocks" % (links, her, her)
+    return ("the %s of %s crotch chain shows below the hem, pulled tight between %s legs and biting deep into %s"
+            % (links, her, her, crotch_word(p)))
+
+
+def gear_peek_line(p, peek, belt_label):
+    her, layer = p.word("possessive"), peek.layer
+    seen = gear_seen(p, layer.thing, peek.sides[0], belt_label) + "".join(
+        ", and %s, %s" % (turn_words(p, side), gear_seen(p, layer.thing, side, belt_label)) for side in peek.sides[1:])
+    parts = " and the ".join("rear chain" if side == "rear" else "shield" for side in peek.sides)
+    look = (" The %s %s exactly like the %s of the chastity belt in %s." % (
+        parts, "look" if len(peek.sides) > 1 else "looks", parts, belt_label)
+        if belt_label and story.CHASTITY.search(layer.thing) else "")
+    stays = "stays on at %s waist" % her if story.garment_kind(layer.cover) == "skirt" else "stays on"
+    words = {"name": p.name, "his": her, "cover": layer.cover, "stays": stays, "seen": seen}
+    return "Under %s %s, %s wears %s. %s%s" % (her, layer.cover, p.name, layer.thing, GEAR_PEEK[peek.how] % words,
+                                                look)
+
+
+def peek_line(p, peek):
+    layer, his, noun = peek.layer, p.word("possessive"), peek.layer.noun()
     many = plural(noun)
     words = {"name": p.name, "his": his, "cover": layer.cover, "noun": noun, "is": "are" if many else "is",
              "it": "them" if many else "it", "peeks": "peek" if many else "peeks"}
-    return "Under %s %s, %s wears %s.%s %s" % (his, layer.cover, p.name, layer.thing, diaper_look(p, layer, layer.cover),
-                                               REVEAL[how] % words)
+    return "Under %s %s, %s wears %s.%s %s" % (his, layer.cover, p.name, layer.thing,
+                                               underwear_look(p, layer, peek.sides, layer.cover), REVEAL[peek.how] % words)
 
 
 def diaper_sound(p, facts):
-    """The sound p's diaper makes as p moves, when p has it on the whole shot. A diaper the shot does not show is
-    heard, not named: the sound comes from under the clothes over it."""
     start, end = facts.start[p], facts.end[p]
     kept = {l.thing for l in story.diapers(p, end)}
     worn = [l for l in story.diapers(p, start) if l.thing in kept]
@@ -410,30 +543,31 @@ def diaper_sound(p, facts):
         heard = "%s diaper makes a %s" % (his, sound)
     else:
         heard = "a %s comes from %s" % (sound, "under %s %s" % (his, cover) if cover else "around %s hips" % his)
-    return "Every time %s moves, %s, falling quiet the moment the movement stops." % (p.name, heard)
+    return "Whenever %s moves as this prompt describes, %s; while %s %s still, it is silent." % (
+        p.name, heard, p.word("subject"), "hold" if p.gender == "they" else "holds")
 
 
-def layer_lines(p, facts):
-    """What p wears under p's clothes, said only where the shot shows it: a video model draws what a prompt names, so
-    covered underwear goes unnamed and the skirt or dress over it keeps its hem down instead."""
-    start, end = facts.start[p], facts.end[p]
+def layer_lines(p, facts, belt_label=None):
+    start, end, sides = facts.start[p], facts.end[p], facing(p, facts)
     his = p.word("possessive")
     out = ["%s wears %s under %s %s; when the %s %s off, the %s shows and stays on %s.%s" % (
         p.name, l.thing, his, l.cover, l.garment, "come" if l.plural() else "comes", l.noun(), p.word("object"),
-        diaper_look(p, l)) for l in story.revealed(p, start, end) if not story.CHASTITY.search(l.thing)]
+        underwear_look(p, l, sides)) for l in story.revealed(p, start, end) if not story.CHASTITY.search(l.thing)]
     still_shown = {l.thing for l in story.shown_layers(p, end)}
     out += ["%s keeps the %s on the whole shot." % (p.name, l.noun()) for l in story.shown_layers(p, start)
             if not l.underwear and l.thing in still_shown]
     still_bare = {l.thing for l in story.bared(p, end)}
-    out += ["%s wears %s in plain view the whole shot.%s" % (p.name, l.thing, diaper_look(p, l))
+    out += ["%s wears %s in plain view the whole shot.%s" % (p.name, l.thing, underwear_look(p, l, sides))
             for l in story.bared(p, start) if l.thing in still_bare]
     still = {l.thing for l in story.hidden_under(p, end)}
     hidden = [l for l in story.hidden_under(p, start) if l.thing in still and l.cover]
-    shown = {l.thing: how for l, how in peeks(p, facts)}
+    shown = {k.layer.thing: k for k in peeks(p, facts)}
     action = story.masked(facts.shot.text)
     for layer in hidden:
-        if layer.thing in shown:
-            out.append(peek_line(p, layer, shown[layer.thing]))
+        if layer.thing in shown and (story.CHASTITY.search(layer.thing) or story.CROTCH_CHAIN.search(layer.thing)):
+            out.append(gear_peek_line(p, shown[layer.thing], belt_label))
+        elif layer.thing in shown:
+            out.append(peek_line(p, shown[layer.thing]))
         elif not layer.underwear:
             named = re.search(r"\b%ss?\b" % re.escape(layer.noun()), action, re.I)
             out.append("The %s stays %shidden under %s's %s for the whole shot; the %s is thick and opaque and nothing "
@@ -446,13 +580,10 @@ def layer_lines(p, facts):
 
 
 def own_clothes(p, facts):
-    """p's clothing comes from the prompt, not p's picture, once the story has changed p's outfit."""
     return story.outfit_changed(facts.start[p]) or story.outfit_changed(facts.end[p])
 
 
 def picture_line(p, labels, own):
-    """Which picture shows p, with p's name, so with two women in a shot H3 cannot tie one's picture to the other.
-    `own`: p's clothing follows the prompt, not the picture."""
     full = labels.get((p, "person"))
     if not full:
         return ""
@@ -462,20 +593,21 @@ def picture_line(p, labels, own):
     return "%s looks exactly like %s." % (p.name, full)
 
 
-def still_line(present, action):
-    """Everyone moves only as the prompt says: given time to fill, a video model has people dance, sway, rock or bounce
-    in place. Any of those the shot itself describes is left out of the list."""
-    if not present:
-        return ""
-    banned = [word for word, pattern in IDLE if not re.search(r"\b%s\b" % pattern, action, re.I)]
-    line = "%s %s only as this prompt describes and otherwise %s still in place" % (
-        join(p.name for p in present), "move" if len(present) > 1 else "moves", "hold" if len(present) > 1 else "holds")
-    if not banned:
-        return line + "."
-    return line + ", with no %s." % (banned[0] if len(banned) == 1 else ", ".join(banned[:-1]) + " or " + banned[-1])
+def still_lines(present, facts=None):
+    out = []
+    for p in present:
+        verb = "move" if p.gender == "they" else "moves"
+        if facts is not None and p in facts.moving:
+            out.append("%s %s only as this prompt describes and %s still between those movements." % (
+                p.name, verb, "hold" if p.gender == "they" else "holds"))
+            continue
+        pose = facts.end[p].pose.split()[0] if facts is not None and facts.end[p].pose else ""
+        out.append("%s, and %s %s only as this prompt describes." % (
+            STILL.get(pose, STILL[""]) % p.name, p.word("subject"), verb))
+    return out
 
 
-def person_lines(present, labels, facts):
+def person_lines(present, labels, facts, belt_label=None):
     out = []
     for p in present:
         start, end = facts.start[p], facts.end[p]
@@ -488,7 +620,7 @@ def person_lines(present, labels, facts):
         if stay_off:
             many = len(stay_off) > 1 or plural(stay_off[0])
             out.append("%s's %s %s off the whole shot." % (p.name, join(stay_off), "stay" if many else "stays"))
-        out += layer_lines(p, facts)
+        out += layer_lines(p, facts, belt_label)
         out.append(diaper_sound(p, facts))
     return [x for x in out if x]
 
@@ -502,8 +634,8 @@ def item_lines(ordered, labels):
         name = sentence(t.label()).rstrip(".")
         if t.description and story.thing_name(story.MEMORY_TAG.sub(" ", t.description)).lower() != t.name.lower():
             out.append(about(name, t.description))
-        out.append(("From the front, %s looks exactly like %s." if is_belt(t) else "%s looks exactly like %s.")
-                   % (t.label() if is_belt(t) else name, labels[(t, "item")]))
+        if not is_belt(t):
+            out.append("%s looks exactly like %s." % (name, labels[(t, "item")]))
     return out
 
 
@@ -523,9 +655,6 @@ def logo_lines(ordered, labels):
 
 
 def speech_marks(text, lines):
-    """The paragraph with each line in its spoken form: a gagged line as muffled sound, a line said aloud as H3's own
-    dialogue block, <d>[English] words</d>, in place of its quote marks (H3 says only what stands inside <d>). Wordless
-    cries keep their quote marks."""
     for line in sorted(lines, key=lambda l: -l.start):
         if line.muffled:
             said = "(muffled, wordless sounds through %s gag)" % line.speaker.word("possessive")
@@ -546,8 +675,6 @@ def speaker_ids(lines):
 
 
 def tag_speakers(text, spoken, ids, names):
-    """Each speaker's voice tag, (S1), (S2)..., after the name that goes with their first line: the last mention
-    before it, else the first after it; never inside a dialogue block or between a name and its 's."""
     for person, tag in ids.items():
         blocks = [(m.start(), m.end()) for m in SPEECH_BLOCK.finditer(text)]
         first = next((blocks[i][0] for i, line in enumerate(spoken[:len(blocks)]) if line.speaker is person), None)
@@ -564,34 +691,51 @@ def tag_speakers(text, spoken, ids, names):
     return text
 
 
+def mouth_line(p, facts, speaks):
+    his = p.word("possessive")
+    free = not (facts.start[p].gag or facts.end[p].gag) and not MOUTH_ACTION.search(story.masked(facts.shot.text))
+    if speaks and p in facts.sounds:
+        return "%s's only sounds are %s <d> lines and the sounds this prompt describes for %s." % (p.name, his,
+                                                                                               p.word("object"))
+    if speaks and free:
+        return "%s opens %s mouth only to say %s <d> lines, and keeps it closed before, between and after them." % (
+            p.name, his, his)
+    if speaks:
+        return "%s speaks only %s <d> lines and stays silent before, between and after them." % (p.name, his)
+    if p in facts.sounds:
+        return "%s's only sounds are the ones this prompt describes." % p.name
+    if free:
+        return "%s stays silent and keeps %s mouth closed the whole time." % (p.name, his)
+    return "%s stays silent the whole time." % p.name
+
+
 def speech_lines(facts, gagged, ids):
     spoken = [l for l in facts.lines if not l.muffled and not l.sound]
-    if not spoken:
-        return ([WORDLESS] if facts.present else [EMPTY]), [], []
+    if not facts.present and not spoken:
+        return [EMPTY], []
     speakers = list(dict.fromkeys(l.speaker for l in spoken if l.speaker is not None))
     called = ["%s %s" % (p.name, ids[p]) if p in ids else p.name for p in speakers]
+    out = []
     if len(speakers) == 1:
-        out = ["Only %s speaks, saying only the words inside %s <d> blocks, exactly once each and nothing else; every "
-               "other voice in the shot is wordless." % (called[0], speakers[0].word("possessive"))]
+        out.append("Only %s speaks, saying only the words inside %s <d> blocks, exactly once each and nothing else."
+                   % (called[0], speakers[0].word("possessive")))
     elif speakers:
-        out = ["Only %s speak, each saying only the words inside their own <d> blocks, exactly once each and nothing "
-               "else; every other voice in the shot is wordless." % join(called)]
-    else:
-        out = ["Only one voice speaks, saying only the words inside the <d> blocks, exactly once each and nothing "
-               "else; every other voice in the shot is wordless."]
-    out.append(SPOKEN_ONLY)
-    out.append(TALKS_AFTER_ACTION if timing.parts(facts.shot.text, spoken)[0] >= timing.MOVE else STARTS_TALKING)
+        out.append("Only %s speak, each saying only the words inside their own <d> blocks, exactly once each and "
+                   "nothing else." % join(called))
+    elif spoken:
+        out.append("Only one voice speaks, saying only the words inside the <d> blocks, exactly once each and nothing "
+                   "else.")
+    if spoken:
+        out.append(SPOKEN_ONLY)
+        out.append(TALKS_AFTER_ACTION if timing.parts(facts.shot.text, spoken)[0] >= timing.MOVE else STARTS_TALKING)
     out += ["%s stays off screen in this shot; only %s voice is heard." % (p.name, p.word("possessive"))
             for p in speakers if p in facts.off]
-    quiet = [p for p in facts.present if p not in speakers and p not in gagged]
-    out += ["%s's only sounds are the wordless ones this prompt describes." % p.name if p in facts.sounds
-            else "%s stays silent the whole time, %s lips closed." % (p.name, p.word("possessive")) for p in quiet]
-    return out, spoken, quiet
+    out += [mouth_line(p, facts, p in speakers) for p in facts.present if p not in gagged]
+    out.append(SOUNDS_SAID if spoken else SOUNDS)
+    return out, spoken
 
 
 def compose(facts, scene, things, place_picture, opens_fresh, names=None, numbered=()):
-    """The prompt and pictures for one shot. `numbered` is the order the shot's chain has numbered pictures in so
-    far; the result's `order` is this shot's, for the next shot of the chain."""
     names = names or story.name_forms(facts.present)
     ordered = arrange(gather(facts, things, place_picture), numbered)
     labels = {(x.owner, x.role): "<Picture %d>" % n for n, x in enumerate(ordered, 1)}
@@ -602,12 +746,14 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None, number
     if (None, "place") in labels:
         parts.append("The place looks exactly like %s." % labels[(None, "place")])
     parts.append(VIEWS.get(facts.view, ""))
-    parts += person_lines(people, labels, facts)
+    parts += person_lines(people, labels, facts, belt_label)
     parts += body_lines(people, labels)
     parts += item_lines(ordered, labels)
     parts += logo_lines(ordered, labels)
     parts += state_lines(facts, belt_label)
     parts += belt_lines(facts, belt_label)
+    parts += chain_lines(facts)
+    parts += leash_lines(facts)
     parts += facts.moves
     if ordered:
         parts.append(KEEP)
@@ -619,14 +765,13 @@ def compose(facts, scene, things, place_picture, opens_fresh, names=None, number
     action = tag_speakers(story.unquote_written(speech_marks(facts.shot.text, facts.lines)), aloud, ids, names)
     parts += printed_lines([w for x in parts + [action] for w in story.printed_words(x)])
     parts.append(OPENS + action if opens_fresh else action)
-    plain = story.masked(facts.shot.text)
-    parts.append(still_line(people, plain))
-    said, spoken, quiet = speech_lines(facts, gagged, ids)
-    parts += said + ([] if MUSIC.search("%s %s" % (scene, plain)) else [NO_MUSIC]) + [ONLY]
+    parts += still_lines(people, facts)
+    said, spoken = speech_lines(facts, gagged, ids)
+    parts += said + [ONLY]
     inside = ["%s inside %s" % (p.name, facts.end[p].inside or facts.start[p].inside) for p in facts.present
               if facts.start[p].inside or facts.end[p].inside]
     return Written(text=" ".join(x for x in parts if x), pictures=[x.image for x in ordered],
-                   names=picture_names(ordered), spoken=spoken, gagged=gagged, quiet=quiet, inside=inside,
+                   names=picture_names(ordered), spoken=spoken, gagged=gagged, inside=inside,
                    order=[(x.owner, x.role) for x in ordered])
 
 
@@ -646,6 +791,6 @@ def compose_inset(text, everyone):
     parts = [story.keep_printed(x) for x in parts if x]
     action = story.keep_printed(text)
     parts += printed_lines([w for x in parts + [action] for w in story.printed_words(x)])
-    parts += [OPENS + sentence(action), still_line(in_picture_order(present, ordered), story.masked(text)), ONLY]
+    parts += [OPENS + sentence(action)] + still_lines(in_picture_order(present, ordered)) + [ONLY]
     return Written(text=" ".join(x for x in parts if x), pictures=[x.image for x in ordered],
                    names=picture_names(ordered))

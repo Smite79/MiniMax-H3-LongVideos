@@ -18,14 +18,12 @@ before it, so the whole thing plays as one continuous video with matching audio.
 - **Keeps descriptions out of the dialogue.** Spoken lines go to H3 in its own dialogue format, so the scene, the
   character descriptions and the actions read as description, not as words to say.
 - **Logos on clothing.** A picture can be a logo on a garment. It shows only while that garment is being worn.
-- **Checks the dialogue with Whisper.** After each shot, Whisper listens to the take:
-  - If a line is missing or wrong, the shot is made again.
-  - If someone says words that aren't in the script, only those moments are redone, picture and sound together. The
-    rest of the shot keeps its own sound.
-  - Words read out from the prompt, the anchor or the character memory are always redone, even in shots with a radio
-    or a crowd, where the rest of the voice check is off.
-  - Babble that comes back after redoing is removed with voice separation. Only the voice comes out, only in those
-    moments; footsteps, cloth, the room and the scripted lines stay as they are.
+- **Keeps quiet people quiet.** The prompt tells everyone without a line to keep their mouth closed, and tells
+  speakers to open theirs only for their lines.
+- **Checks the voices.** After each shot, the node listens by pitch for a man's or a woman's voice when nobody of that
+  sex should be heard. If it hears one, only those moments are made again, picture and sound together; the rest of
+  the shot keeps its own sound. The check is off in shots with a radio, a TV, a crowd or music, and it can't tell two
+  voices of the same sex apart.
 - **Cleans up shot endings.** H3 sometimes flashes the reference picture at the end of a shot. The node finds this and
   redoes or trims those frames.
 - **Stops colour drift.** Each shot's colour and contrast are kept in line with shot 1, so the picture doesn't burn in
@@ -72,13 +70,7 @@ Dashed wires are optional.
 
    Or download it as a ZIP and unzip it there. It is also on Hugging Face at
    [Smite79/MiniMax-H3-Longvideos](https://huggingface.co/Smite79/MiniMax-H3-Longvideos).
-2. Install the requirements with ComfyUI's own Python. On the Windows portable build:
-
-   ```
-   python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\MiniMax-H3-LongVideos\requirements.txt
-   ```
-
-3. Restart ComfyUI. The nodes are listed under **H3 Long Videos**.
+2. Restart ComfyUI. The nodes are listed under **H3 Long Videos**.
 
 You also need:
 
@@ -88,16 +80,6 @@ You also need:
   - the Qwen3-VL text encoder;
   - the video VAE;
   - the audio VAE.
-
-**Two models download themselves on the first run**, into `ComfyUI/models/H3-LongVideos`:
-
-- **Whisper large-v3-turbo** (about 1.6 GB) listens to every take.
-- **HDemucs** (about 330 MB, from pytorch.org) separates voices from the rest of the sound to remove babble. It runs
-  on the CPU and uses the torchaudio that comes with ComfyUI.
-
-Both come from fixed versions and are checked against known checksums. If a download fails, the node still runs
-without that part: without Whisper it still uses its pitch-based voice check; without HDemucs, babble that survives
-redoing stays in.
 
 ## Writing the story
 
@@ -194,7 +176,7 @@ added to every shot so the video stays in one place.
 
 - **Babble.** Keep dialogue short and give each line its own shot. Lower `longest_shot` if extra words keep
   appearing. Some models (10Eros, Sulphur3) babble in almost every shot where people are on screen and nobody has a
-  line; the node removes that voice, but mouths may still move silently in those moments.
+  line; the voice check makes those moments again once, so some babble can still get through.
 - **Burn-in or harsh contrast.** If `info` says shot 1 already looks overdone, lower the LoRA strength or `cfg`.
   Later shots are matched to shot 1, so shot 1 sets the look.
 - **Faces drifting.** Connect a clear, front-facing picture for each character. The node shows them to H3 in every
